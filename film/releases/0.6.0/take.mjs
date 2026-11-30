@@ -15,6 +15,16 @@
 // The film also plays a fifth take, which this script does not record: the 0.4.0 film's, where a
 // phrase opens from the keyboard. Record it with film/releases/0.4.0/take.mjs and link it in:
 //   ln -s ../0.4.0/take film/out/releases/0.6.0/take-keys
+// And it shows three pictures of one reply in the Claude desktop app, which no script here makes:
+// out/releases/0.6.0/pictures/desktop-closed.png, desktop-one.png and desktop-two.png. As done with
+// Claude desktop 5.11492.5, which bundled Claude Code 2.1.325: in a session of the desktop app, with
+// its sidebar and side panel hidden, ask "Which four core pieces of Effect should I learn first?",
+// the 0.4.0 take's question; record the window while clicking the reply's third item and then its
+// first; and cut each of the three states from a frame of the recording, from under the question
+// to the foot of the prompt box. The crop below fits that reply in a window of 1200 by 800 points,
+// recorded at twice that size with a margin of 68 pixels on each side; another reply or window
+// needs its own, and PICTURE in cut.js is the crop's size, as LINKED there is each click's place on it.
+//   ffmpeg -ss <seconds> -i <recording> -frames:v 1 -vf crop=1980:1056:280:520 desktop-closed.png
 import { REPO, sleep, startTake } from '../../recorder.mjs';
 
 const OUT = `${REPO}/film/out/releases/0.6.0`;

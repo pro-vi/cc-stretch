@@ -5,10 +5,11 @@
 // upvotes and comments, and seven of those comments with their own upvotes. Then what changed since
 // that post, each change beside what a reader asked for or sent: a colour for what just opened
 // (0.3.0), stretches from the keyboard (0.4.0, played from the 0.4.0 film's take), the Claude desktop
-// app (0.2.0, on a card), the style toolbar (0.5.0), phrases that say their point (0.6.0, on a card),
-// a table in a stretch under release 0.5.6 and under this one (0.6.0), and a list of the rest. The
-// end card gives the install and update commands. compose.mjs --release=0.6.0 loads it into
-// release.html with take.mjs's four takes and the 0.4.0 film's.
+// app (0.2.0, in three pictures cut from a recording of its window), the style toolbar (0.5.0),
+// phrases that say their point (0.6.0, on a card), a table in a stretch under release 0.5.6 and under
+// this one (0.6.0), and a list of the rest. The end card gives the install and update commands.
+// compose.mjs --release=0.6.0 loads it into release.html with take.mjs's four takes, the 0.4.0 film's,
+// and the three pictures.
 (() => {
 	const COPY = {
 		firstKicker: 'cc-stretch 0.6.0',
@@ -123,7 +124,8 @@
 	// for the scenes that set two things side by side or one above the other, and a tag for each: a
 	// large word and a few small ones, or as a count the number over its words.
 	const CSS = `
-		#panels { z-index: 2; }
+		#panels, #pictures { z-index: 2; }
+		.picture img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 		.panel { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: var(--term); border-radius: 18px; overflow: hidden;
 			box-shadow: 0 30px 80px rgba(30,20,10,.28), 0 0 0 1px rgba(0,0,0,.4); }
 		.tag { position: absolute; left: 0; top: 0; font: 400 30px/1 var(--sans); color: var(--muted); white-space: nowrap; }
@@ -143,7 +145,10 @@
 		dom = {
 			panels: [make(panels, '<div class="panel"><div class="rows"></div></div>'), make(panels, '<div class="panel"><div class="rows"></div></div>')],
 			tags: [make(panels, '<div class="tag"></div>'), make(panels, '<div class="tag"></div>')],
+			// The pictures of the desktop app, one over the other in a panel of their own layer.
+			picture: make(make($('stage'), '<div id="pictures" class="layer"></div>', panels.nextSibling), '<div class="panel picture"></div>'),
 		};
+		dom.pictures = DESKTOP_PICTURES.map((name) => { const img = make(dom.picture, '<img>'); setImage(img, window.PICTURES[name]); return img; });
 	}
 	const panelHeight = (rows) => PAD_TOP + rows * CELL_H + PAD_FOOT;
 	const panelWidth = (cols) => cols * CELL_W + 2 * PAD_SIDE;
@@ -163,10 +168,10 @@
 		el.style.opacity = alpha;
 		el.style.transform = `translate(${x}px, ${y}px)`;
 	}
-	/** Shows the panels' layer in place of the terminal, with no tag: how a scene made only of panels starts each frame. */
-	function panelsOnly() {
+	/** Shows a layer of this film, the panels' unless named, in place of the terminal, with no tag: how a scene made only of panels or pictures starts each frame. */
+	function panelsOnly(layer = 'panels') {
 		show('termlayer', 1);
-		show('panels', 1);
+		show(layer, 1);
 		$('term-wrap').style.opacity = 0;
 		for (const el of dom.tags) el.style.opacity = 0;
 	}
@@ -356,6 +361,30 @@
 		});
 	}
 
+	// --- the Claude desktop app: three pictures of one reply, cut from a recording of its window ------
+	// The reply as it arrived, with its third item opened, and with its first opened too. In the desktop
+	// app a phrase is a link, and a click on it swaps the reply for the opened one within a frame (Claude
+	// desktop 5.11492.5 with Claude Code 2.1.325, which the recording shows), so the scene swaps the
+	// pictures on its clicks. The pictures by name, their size in pixels (the crop take.mjs gives),
+	// where the panel's top stands and how wide it is drawn; then each click: its beat, and its place
+	// on the picture.
+	const DESKTOP_PICTURES = ['desktop-closed', 'desktop-one', 'desktop-two'], PICTURE = [1980, 1056], PICTURE_TOP = 214, PICTURE_W = 1500;
+	const LINKED = [[4, 420, 276], [8, 500, 142]], DESK = 12 * BEAT;
+	function desktop() {
+		const s = PICTURE_W / PICTURE[0], x = (W - PICTURE_W) / 2;
+		const clicks = LINKED.map(([beat, px, py]) => ({ at: beat * BEAT, x: x + px * s, y: PICTURE_TOP + py * s }));
+		const draw = (t) => {
+			panelsOnly('pictures');
+			const arrive = ease(span(t, 0.25, 0.7)), opened = clicks.filter((click) => t >= click.at).length;
+			Object.assign(dom.picture.style, { width: `${PICTURE_W}px`, height: `${PICTURE[1] * s}px`, opacity: arrive, transform: `translate(${x}px, ${PICTURE_TOP + 40 * (1 - arrive)}px)` });
+			dom.pictures.forEach((img, i) => { img.style.opacity = i === opened ? 1 : 0; });
+			setCaption(COPY.desktop, COPY.desktopSmall);
+			pointTo(clicks, t);
+			show('fade', 1 - span(t, 0, 0.35) + span(t, DESK - 0.35, DESK));
+		};
+		return { kind: 'custom', len: DESK, draw, clicks, cues: { desktop: [0], linked: clicks.map((click) => click.at) } };
+	}
+
 	// --- the first change of this release, on a card: phrases that say their point -------------------
 	// Two small panels, each one item of a reply's list as a closed stretch on its highlight: on the
 	// left a short form that only announces its point, on the right the take's own, which states it.
@@ -400,7 +429,7 @@
 	/** When each new word of a stretch that opens from `t0` to `t1` is half open, for the score. */
 	const popsOf = (pair, font, newFont, t0, t1) => planOf(pair, font, newFont).filter((u) => u.kind === 'new').map((u) => lerp(t0, t1, u.start + 0.2));
 
-	// --- the cards: the refresher's title, the launch post, the two line cards, and the rest ----------
+	// --- the cards: the refresher's title, the launch post, the turn to what changed, and the rest -----
 	const firstCard = () => stage(
 		line('kicker', 428, COPY.firstKicker, 'margin:0'),
 		line('big', 476, COPY.first, 'max-width:none;font-size:128px'),
@@ -440,17 +469,10 @@
 		line('small', 330, COPY.likedWhere, `margin:0;font-size:26px;opacity:${ease(span(t, 0.5, 0.9))}`),
 		...COPY.said.map((comment, i) => slip(t, comment, SAID[i])),
 	);
-	/** A card of one large line, `size` pixels high, and a small one under it, which arrives a moment later. */
-	const lineCard = (big, small, size) => {
-		// The small line's top: under the large line, whose height kit.css sets at 1.08 of its size, and a gap.
-		const under = 420 + Math.round(size * 1.08) + 43;
-		return (t) => stage(
-			line('big', 420, big, `max-width:none;font-size:${size}px`),
-			line('small', under, small, `margin:0;opacity:${ease(span(t, 0.5, 0.9))}`),
-		);
-	};
-	// The turn to what changed, and the desktop app, which the film has no take of.
-	const moreCard = lineCard(COPY.more, COPY.moreSmall, 118), desktopCard = lineCard(COPY.desktop, COPY.desktopSmall, 96);
+	const moreCard = (t) => stage(
+		line('big', 420, COPY.more, 'max-width:none;font-size:118px'),
+		line('small', 590, COPY.moreSmall, `margin:0;opacity:${ease(span(t, 0.5, 0.9))}`),
+	);
 	// The rest of what changed, three bars: a line on each beat from the card's second, and the rest of
 	// the card to read them.
 	const ALSO = 12 * BEAT, LISTED = COPY.also.map((_, i) => (1 + i) * BEAT);
@@ -483,6 +505,7 @@
 
 	window.CUT = {
 		takes: ['plain', 'table', 'table-before', 'keys'],
+		pictures: DESKTOP_PICTURES,
 		// music.js lays its bars on this beat.
 		beat: BEAT,
 		scenes(take, takes) {
@@ -520,7 +543,7 @@
 				// Both phrases open, each in its colour, as the take stood before the first was closed.
 				shot(8 * BEAT, changed(m.open2.t) + GROW, m.close.t - 0.05, [COPY.colour, COPY.colourSmall], { zoom: NEAR, focus: 24.5, cues: { colour: [0] } }),
 				...keyboard(takes.keys),
-				{ kind: 'card', len: 8 * BEAT, html: desktopCard, cues: { desktop: [0] } },
+				desktop(),
 				styles(take),
 				{ kind: 'card', len: CARD, html: newCard(stretch), cues: { card: [0], label: [BEFORE], point: [NOW] } },
 				tables(takes),

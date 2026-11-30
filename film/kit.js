@@ -1,7 +1,8 @@
 // What every film page shares: the frame's geometry and easing, the recorded take's frames, the
 // terminal drawn cell by cell from them, the camera on it, Clawd, a sentence that stretches, and the
 // cards. A film page loads this before its own script; compose.mjs injects window.TAKE before the
-// first frame, and for a release film window.TAKES, every take its cut names.
+// first frame, and for a release film window.TAKES, every take its cut names, and window.PICTURES,
+// the URL of every picture it names.
 const W = 1920, H = 1080, CELL_W = 14.4, CELL_H = 33;
 // The terminal window around its rows, as kit.css draws it: the title bar's height, and the margins
 // above, beside and below the rows.

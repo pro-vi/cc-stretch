@@ -1,8 +1,8 @@
 // Renders a film frame by frame from its page and recorded take, then muxes the music. Without
 // --release it is the launch film, from film.html and out/take; with --release=<version> it is that
 // release's film, from release.html, releases/<version>/cut.js and out/releases/<version>/take, with a
-// take-<name> beside it for each take the cut names in CUT.takes, and releases/<version>/music.js for
-// its soundtrack if the release has one.
+// take-<name> beside it for each take the cut names in CUT.takes, pictures/<name>.png for each picture
+// it names in CUT.pictures, and releases/<version>/music.js for its soundtrack if the release has one.
 //   node film/compose.mjs --stills=1,9,20     one JPEG per time, in out/stills/
 //   node film/compose.mjs --audio             the soundtrack alone, out/soundtrack.wav
 //   node film/compose.mjs --mux               new sound over the frames already rendered
@@ -76,6 +76,11 @@ if (release) {
 	const names = await page.evaluate(() => window.CUT.takes ?? []);
 	const takes = Object.fromEntries([['main', readTake(`${OUT}/take`)], ...names.map((name) => [name, readTake(`${OUT}/take-${name}`)])]);
 	await page.evaluate((all) => { window.TAKES = all; window.TAKE = all.main; }, takes);
+	// A cut may name pictures too, CUT.pictures = ['desktop-closed'], each out/…/pictures/<name>.png:
+	// the page gets window.PICTURES, each picture's URL by name, to show with setImage (kit.js).
+	const pictures = (await page.evaluate(() => window.CUT.pictures ?? [])).map((name) => [name, `${OUT}/pictures/${name}.png`]);
+	for (const [name, file] of pictures) if (!existsSync(file)) throw new Error(`the cut names the picture ${name}, and ${file} is missing`);
+	await page.evaluate((all) => { window.PICTURES = Object.fromEntries(all); }, pictures.map(([name, file]) => [name, `file://${file}`]));
 } else {
 	execFileSync('npx', ['-y', 'esbuild@0.25', `${FILM}/grow-entry.ts`, '--bundle', '--format=iife', '--global-name=Grow', `--outfile=${OUT}/grow.js`], { stdio: 'ignore' });
 	await page.goto(`file://${FILM}/film.html`);

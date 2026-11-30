@@ -32,8 +32,9 @@
 // travelling to each click and keycaps for each key pressed. The release's cut.js sets window.CUT,
 // whose scenes(take, takes) lists the scenes; compose.mjs injects the cut, then window.TAKE
 // ({ frames, marks }) and window.TAKES, every take by name with the main one as `main`: a cut that
-// sets CUT.takes = ['table'] also gets the take in out/…/take-table. Everything on screen is a
-// function of the film's time.
+// sets CUT.takes = ['table'] also gets the take in out/…/take-table, and one that sets CUT.pictures =
+// ['desktop-closed'] gets window.PICTURES, the URL of out/…/pictures/desktop-closed.png by that name.
+// Everything on screen is a function of the film's time.
 //
 // A card scene is { kind: 'card', len, html, cls?, clawd?, clicks?, boings?, thuds? }: its html is a
 // string or a function of the seconds into the scene, each click ({ at, x, y, travel? }) lands that
