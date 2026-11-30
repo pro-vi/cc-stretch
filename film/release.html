@@ -42,10 +42,10 @@
 // growth?, click?, keys?, cutIn? }: it plays take seconds `from` to `to` (a growth plays each captured
 // screen evenly first), a click ({ row, col }) or keys (['⌥', '↓']) land as it ends, and it fades
 // from and to cream beside a scene of another kind, unless cutIn says it starts on a cut. A custom
-// scene is { kind: 'custom', len, draw, clicks? }: draw(seconds into the scene, scene) shows the
+// scene is { kind: 'custom', len, draw, clicks?, keys? }: draw(seconds into the scene, scene) shows the
 // layers it needs, every layer of the stage being hidden before each frame, and does its own fading
 // and its own pointer (pointTo, with its clicks in seconds into the scene, as draw's time is); its
-// clicks sound as a card's do. Any scene may carry cues, { name: [seconds into the scene] }, which reach the release's
+// clicks sound as a card's do, and its keys land as it ends, as a take scene's do. Any scene may carry cues, { name: [seconds into the scene] }, which reach the release's
 // own music.js as CUES.named[name], in the film's seconds.
 let SCENES = null;
 function build() {

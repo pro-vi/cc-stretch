@@ -12,6 +12,9 @@
 // Writes out/releases/0.6.0/take-plain, take, take-table and take-table-before.
 //   node film/releases/0.6.0/take.mjs          all four, one after the other
 //   node film/releases/0.6.0/take.mjs table    one of them
+// The film also plays a fifth take, which this script does not record: the 0.4.0 film's, where a
+// phrase opens from the keyboard. Record it with film/releases/0.4.0/take.mjs and link it in:
+//   ln -s ../0.4.0/take film/out/releases/0.6.0/take-keys
 import { REPO, sleep, startTake } from '../../recorder.mjs';
 
 const OUT = `${REPO}/film/out/releases/0.6.0`;

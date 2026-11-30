@@ -1,13 +1,16 @@
 // The 0.6.0 film's score, written for it: in F major, at the beat the cut is laid out on, which it
 // reads from window.CUT.beat. A marimba, a bass, a kick, a snap, a shaker and a pad, built here, play
-// with the bells, room and Clawd's sounds of instruments.js. No click in the film has a sound of its own: each lands on a beat and is
-// a marimba note of the score. A click that opens a phrase plays its bar's chord upward under a
-// bell, the click that closes one plays it downward, and the eight clicks on the style toolbar are
-// the tune of their bars, a note to a click, which leads to the title's chord. "Before" on the card
-// and release 0.5.6's table get one note three times, fading; "Now" and release 0.6.0's table get the
+// with the bells, room and Clawd's sounds of instruments.js. No click or key in the film has a sound
+// of its own: each lands on a beat and is a marimba note of the score. A click or a typed letter
+// that opens a phrase plays its bar's chord upward under a bell, the click that closes one plays it
+// downward, alt+↓ is two notes at once, and the eight clicks on the style toolbar are the tune of
+// their bars, a note to a click, which leads to the next card's chord. "Before" on that card and
+// release 0.5.6's table get one note three times, fading; "Now" and release 0.6.0's table get the
 // rising chord. The opening climbs in sixteenths while the long reply is written and stops on a low
-// fifth as the camera pulls back; the end card holds the home chord under a bell for each word the
-// tagline gains, the boing as Clawd is let go, and its chirp.
+// fifth as the camera pulls back. Each of the launch post's two counts climbs four sixteenths to the
+// note it lands on, each of its comments arrives on a note, and the list's five lines get a note
+// each. The end card holds the home chord under a bell for each word the tagline gains, the boing as
+// Clawd is let go, and its chirp.
 // window.renderMusic({ total, boings, named }) resolves a 16-bit stereo WAV as base64; named holds the
 // cues the cut's scenes carry, in the film's seconds.
 window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, ({ ctx, bus, hz, noise, bell, boing, chirp }) => {
@@ -95,10 +98,14 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	const C7 = { pad: [55, 58, 60, 64], root: 48, tones: [72, 76, 79, 82] };
 
 	// --- the groove ----------------------------------------------------------------------------------
-	const [opening] = named.opening, [writes, written] = named.written, [arrives] = named.arrives, [pickup] = named.pickup, [reply] = named.reply;
-	const [styles] = named.styles, [title] = named.title, [card] = named.card, [tables] = named.tables, [end] = named.end;
-	// The clicks and arrivals that play a figure of their own: the marimba's riff rests for the beat each takes.
-	const figures = [...named.open, ...named.shut, ...named.label, ...named.point, ...named.asTyped, ...named.drawn];
+	const [first] = named.first, [opening] = named.opening, [writes, written] = named.written, [arrives] = named.arrives, [pickup] = named.pickup, [reply] = named.reply;
+	const [liked] = named.liked, [more] = named.more, [colour] = named.colour, [keyboard] = named.keyboard, [styles] = named.styles;
+	const [card] = named.card, [tables] = named.tables, [also] = named.also, [end] = named.end;
+	// The clicks, keys and arrivals that play a figure of their own: the marimba's riff rests for the
+	// beat each takes, for the beat before each of the post's counts lands, and from the style
+	// toolbar's first click to the end of its bars.
+	const figures = [...named.open, ...named.shut, ...named.label, ...named.point, ...named.asTyped, ...named.drawn, ...named.pressed, ...named.typed,
+		...named.counted, ...named.counted.map((t) => t - BEAT), ...named.said, ...named.listed, ...named.looks, named.looks.at(-1) + BEAT, liked, more, card];
 	const isTaken = (t) => figures.some((from) => t > from - 0.01 && t < from + BEAT - 0.01);
 	// The marimba's riff over a bar: the beat each note falls on, and which of the chord's four it is.
 	const RIFF = [[0, 0], [1, 2], [1.5, 1], [2.5, 3], [3, 2]];
@@ -139,16 +146,17 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	const fall = (at, { tones }) => [...tones].reverse().forEach((midi, i) => marimba(at + i * STEP, midi, 0.15 - 0.01 * i, i === 0));
 	/** What falls short: one note three times, fading. */
 	const flat = (at, { tones }) => [0.14, 0.09, 0.055].forEach((vel, i) => marimba(at + i * STEP, tones[1], vel, i === 0));
-	/** An arrival: the chord struck from the bottom up with a bell at the top, the bass and a kick under it, and the pad for `len` seconds. */
-	function arrive(at, chord, len, vel = 1) {
-		pad(at, len, chord.pad, 0.04 * vel);
-		bass(at, chord.root, Math.min(len, 3 * BEAT), 0.06 * vel);
-		kick(at, 0.11 * vel);
-		chord.tones.forEach((midi, i) => marimba(at + i * 0.035, midi, 0.12 * vel, i === 0));
-		bell(at + 0.14, chord.tones[3] + 12, 0.055 * vel);
+	/** A card's arrival: its chord struck from the bottom up, with a bell at the top. */
+	function strum(at, { tones }, vel = 1) {
+		tones.forEach((midi, i) => marimba(at + i * 0.035, midi, 0.12 * vel, i === 0));
+		bell(at + 0.14, tones[3] + 12, 0.055 * vel);
 	}
 
 	// --- the film ------------------------------------------------------------------------------------
+	// "First, a refresher": the home chord, struck once.
+	pad(first, opening - first, F.pad, 0.03);
+	strum(first + BEAT, F, 0.8);
+
 	// The opening: sixteenths that climb and swell while the long reply is written, an octave higher for
 	// the last eight, and stop on a low fifth as the camera pulls back to all of it.
 	pad(opening, written - opening, Dm.pad, 0.028);
@@ -179,32 +187,58 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	for (const t of named.open) rise(t, verse(t));
 	for (const t of named.shut) fall(t, verse(t));
 
+	// "You liked it", five bars from the home chord, with the shaker in sixteenths. Each of the post's
+	// counts runs up through the beat before it lands (the cut's count does the same): four sixteenths
+	// that climb to its note. Each comment arrives on a note of its bar's chord, the second from the
+	// bottom on a beat and the top one on a half beat, as an answer to the note before; a bell rings
+	// over the first. Then "And you asked for more", a bar on the chord that turns away from home.
+	const crowd = section(liked, [F, C, Dm, Bb, [Csus, 2], [C, 2]]);
+	strum(liked, F);
+	for (let t = liked + STEP; t < more - 0.01; t += 2 * STEP) shake(t, 0.014);
+	const CLIMBS = [[60, 62, 65, 67, 72], [65, 67, 69, 72, 77]];
+	named.counted.forEach((t, i) => CLIMBS[i].forEach((midi, step) => marimba(t - BEAT + step * STEP, midi, step < 4 ? 0.05 + 0.014 * step : 0.15, step === 4)));
+	const onBeat = (t) => Math.abs((t - liked) / BEAT - Math.round((t - liked) / BEAT)) < 0.01;
+	for (const t of named.said) marimba(t, crowd(t).tones[onBeat(t) ? 1 : 3], 0.14, true);
+	bell(named.said[0], crowd(named.said[0]).tones[3] + 12, 0.05);
+	section(more, [Dm]);
+	strum(more, Dm);
+
+	// A colour for what just opened, two bars. Then the keyboard, three: alt+↓ is two notes at once,
+	// and the letter typed opens its phrase as a click does.
+	section(colour, [Bb, C]);
+	const typing = section(keyboard, [F, Am, Bb]);
+	for (const t of named.pressed) { marimba(t, typing(t).tones[1], 0.14, true); marimba(t, typing(t).tones[3], 0.12); }
+	for (const t of named.typed) rise(t, typing(t));
+
 	// The style toolbar, three bars that lead home: the riff plays until the first click, and from
 	// there the clicks are the tune, a note each.
 	const TUNE = [74, 77, 79, 82, 81, 79, 77, 76];
-	const [firstLook] = named.looks;
-	figures.push(...named.looks, firstLook + 8 * BEAT);
 	section(styles, [Dm, Gm, [Csus, 2], [C, 2]]);
 	named.looks.forEach((t, i) => marimba(t, TUNE[i], 0.17, true));
 
-	// The title, on the home chord, with a bell after it and two notes into the card. The card's bars
-	// have no kick; "Before" is flat and "Now" rising.
-	arrive(title, F, card - title);
-	bell(title + 2 * BEAT, 84, 0.04);
-	marimba(card - BEAT, 72, 0.08);
-	marimba(card - BEAT / 2, 74, 0.09);
-	const bridge = section(card, [Bb, Dm, [Gm, 2], [Csus, 2]], { kicks: false });
+	// The card on this release's first change, on the home chord the tune led to; its bars have no
+	// kick, "Before" is flat and "Now" rising.
+	const bridge = section(card, [F, Dm, [Gm, 2], [Csus, 2]], { kicks: false });
+	strum(card, F);
 	for (const t of named.label) flat(t, bridge(t));
 	for (const t of named.point) rise(t, bridge(t));
 
-	// The tables, four bars: release 0.5.6's click flat, release 0.6.0's rising.
-	const chorus = section(tables, [F, Am, Bb, [Csus, 2], [C, 2]]);
+	// The tables, three bars: release 0.5.6's click flat, release 0.6.0's rising.
+	const chorus = section(tables, [F, Am, [Bb, 2], [C, 2]]);
 	for (const t of named.asTyped) flat(t, chorus(t));
 	for (const t of named.drawn) rise(t, chorus(t));
 
-	// The end card: the home chord held, the click on the tagline, a bell up the scale on the nearest
-	// sixteenth for each word the tagline gains, Clawd's boing and chirp, and the home note once more.
-	arrive(end, F, total - end, 0.9);
+	// The rest of what changed, three bars without a kick: a note up the scale for each line.
+	section(also, [Dm, Bb, [Csus, 2], [C, 2]], { kicks: false });
+	named.listed.forEach((t, i) => marimba(t, [69, 72, 74, 77, 79][i], 0.13, true));
+
+	// The end card: the home chord held under its bass and a kick, the click on the tagline, a bell up
+	// the scale on the nearest sixteenth for each word the tagline gains, Clawd's boing and chirp, and
+	// the home note once more.
+	pad(end, total - end, F.pad, 0.036);
+	bass(end, F.root, 3 * BEAT, 0.055);
+	kick(end, 0.1);
+	strum(end, F, 0.9);
 	for (const t of named.tagline) marimba(t, 81, 0.15, true);
 	const SCALE = [72, 74, 77, 79, 81, 84, 86, 89];
 	[...named.pops].sort((a, b) => a - b).forEach((t, i) => bell(end + Math.round((t - end) / STEP) * STEP, SCALE[i % SCALE.length], 0.055));
