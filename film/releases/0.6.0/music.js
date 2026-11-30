@@ -99,13 +99,13 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 
 	// --- the groove ----------------------------------------------------------------------------------
 	const [first] = named.first, [opening] = named.opening, [writes, written] = named.written, [arrives] = named.arrives, [pickup] = named.pickup, [reply] = named.reply;
-	const [liked] = named.liked, [more] = named.more, [colour] = named.colour, [keyboard] = named.keyboard, [styles] = named.styles;
+	const [liked] = named.liked, [more] = named.more, [colour] = named.colour, [keyboard] = named.keyboard, [desktop] = named.desktop, [styles] = named.styles;
 	const [card] = named.card, [tables] = named.tables, [also] = named.also, [end] = named.end;
 	// The clicks, keys and arrivals that play a figure of their own: the marimba's riff rests for the
 	// beat each takes, for the beat before each of the post's counts lands, and from the style
 	// toolbar's first click to the end of its bars.
 	const figures = [...named.open, ...named.shut, ...named.label, ...named.point, ...named.asTyped, ...named.drawn, ...named.pressed, ...named.typed,
-		...named.counted, ...named.counted.map((t) => t - BEAT), ...named.said, ...named.listed, ...named.looks, named.looks.at(-1) + BEAT, liked, more, card];
+		...named.counted, ...named.counted.map((t) => t - BEAT), ...named.said, ...named.listed, ...named.looks, named.looks.at(-1) + BEAT, liked, more, desktop, card];
 	const isTaken = (t) => figures.some((from) => t > from - 0.01 && t < from + BEAT - 0.01);
 	// The marimba's riff over a bar: the beat each note falls on, and which of the chord's four it is.
 	const RIFF = [[0, 0], [1, 2], [1.5, 1], [2.5, 3], [3, 2]];
@@ -209,6 +209,10 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	const typing = section(keyboard, [F, Am, Bb]);
 	for (const t of named.pressed) { marimba(t, typing(t).tones[1], 0.14, true); marimba(t, typing(t).tones[3], 0.12); }
 	for (const t of named.typed) rise(t, typing(t));
+
+	// The desktop app's card, two bars that go on from the keyboard's last chord.
+	section(desktop, [C, Am]);
+	strum(desktop, C);
 
 	// The style toolbar, three bars that lead home: the riff plays until the first click, and from
 	// there the clicks are the tune, a note each.

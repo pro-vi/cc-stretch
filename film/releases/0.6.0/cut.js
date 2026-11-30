@@ -4,11 +4,11 @@
 // opened, one closed, and Claude asked which parts were skipped. "You liked it": the launch post's
 // upvotes and comments, and seven of those comments with their own upvotes. Then what changed since
 // that post, each change beside what a reader asked for or sent: a colour for what just opened
-// (0.3.0), stretches from the keyboard (0.4.0, played from the 0.4.0 film's take), the style toolbar
-// (0.5.0), phrases that say their point (0.6.0, on a card), a table in a stretch under release 0.5.6
-// and under this one (0.6.0), and a list of the rest. The end card gives the install and update
-// commands. compose.mjs --release=0.6.0 loads it into release.html with take.mjs's four takes and
-// the 0.4.0 film's.
+// (0.3.0), stretches from the keyboard (0.4.0, played from the 0.4.0 film's take), the Claude desktop
+// app (0.2.0, on a card), the style toolbar (0.5.0), phrases that say their point (0.6.0, on a card),
+// a table in a stretch under release 0.5.6 and under this one (0.6.0), and a list of the rest. The
+// end card gives the install and update commands. compose.mjs --release=0.6.0 loads it into
+// release.html with take.mjs's four takes and the 0.4.0 film's.
 (() => {
 	const COPY = {
 		firstKicker: 'cc-stretch 0.6.0',
@@ -45,6 +45,8 @@
 		colourSmall: '0.3.0 · each phrase you open gets a colour of its own',
 		keys: 'You asked for the keyboard.',
 		keysSmall: '0.4.0 · alt+↓ puts a letter on every phrase. Type one, and it opens.',
+		desktop: 'You asked for desktop support, too.',
+		desktopSmall: '0.2.0 · in the Claude desktop app, each phrase is a link that opens in place',
 		style: 'One of you built a style toolbar.',
 		styleSmall: '0.5.0 · /cc-stretch:style marks the phrases your way',
 		newKicker: 'New in 0.6.0',
@@ -398,7 +400,7 @@
 	/** When each new word of a stretch that opens from `t0` to `t1` is half open, for the score. */
 	const popsOf = (pair, font, newFont, t0, t1) => planOf(pair, font, newFont).filter((u) => u.kind === 'new').map((u) => lerp(t0, t1, u.start + 0.2));
 
-	// --- the cards: the refresher's title, the launch post, the turn to what changed, and the rest -----
+	// --- the cards: the refresher's title, the launch post, the two line cards, and the rest ----------
 	const firstCard = () => stage(
 		line('kicker', 428, COPY.firstKicker, 'margin:0'),
 		line('big', 476, COPY.first, 'max-width:none;font-size:128px'),
@@ -438,10 +440,17 @@
 		line('small', 330, COPY.likedWhere, `margin:0;font-size:26px;opacity:${ease(span(t, 0.5, 0.9))}`),
 		...COPY.said.map((comment, i) => slip(t, comment, SAID[i])),
 	);
-	const moreCard = (t) => stage(
-		line('big', 420, COPY.more, 'max-width:none;font-size:118px'),
-		line('small', 590, COPY.moreSmall, `margin:0;opacity:${ease(span(t, 0.5, 0.9))}`),
-	);
+	/** A card of one large line, `size` pixels high, and a small one under it, which arrives a moment later. */
+	const lineCard = (big, small, size) => {
+		// The small line's top: under the large line, whose height kit.css sets at 1.08 of its size, and a gap.
+		const under = 420 + Math.round(size * 1.08) + 43;
+		return (t) => stage(
+			line('big', 420, big, `max-width:none;font-size:${size}px`),
+			line('small', under, small, `margin:0;opacity:${ease(span(t, 0.5, 0.9))}`),
+		);
+	};
+	// The turn to what changed, and the desktop app, which the film has no take of.
+	const moreCard = lineCard(COPY.more, COPY.moreSmall, 118), desktopCard = lineCard(COPY.desktop, COPY.desktopSmall, 96);
 	// The rest of what changed, three bars: a line on each beat from the card's second, and the rest of
 	// the card to read them.
 	const ALSO = 12 * BEAT, LISTED = COPY.also.map((_, i) => (1 + i) * BEAT);
@@ -511,6 +520,7 @@
 				// Both phrases open, each in its colour, as the take stood before the first was closed.
 				shot(8 * BEAT, changed(m.open2.t) + GROW, m.close.t - 0.05, [COPY.colour, COPY.colourSmall], { zoom: NEAR, focus: 24.5, cues: { colour: [0] } }),
 				...keyboard(takes.keys),
+				{ kind: 'card', len: 8 * BEAT, html: desktopCard, cues: { desktop: [0] } },
 				styles(take),
 				{ kind: 'card', len: CARD, html: newCard(stretch), cues: { card: [0], label: [BEFORE], point: [NOW] } },
 				tables(takes),
