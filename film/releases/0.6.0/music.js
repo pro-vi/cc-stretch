@@ -9,7 +9,7 @@
 // rising chord. The opening climbs in sixteenths while the long reply is written and stops on a low
 // fifth as the camera pulls back; the short reply unfolds on a rising chord and folds on a falling
 // one. Each of the launch post's two counts climbs four sixteenths to the note it lands on, each of
-// its comments arrives on a note, and the list's five lines get a note each. The end card holds the
+// its comments arrives on a note, and the list's three lines get a note each. The end card holds the
 // home chord under a bell for each word the tagline gains, the boing as Clawd is let go, and its
 // chirp.
 // The groove comes in four levels (groove, below), and the film rises through them twice. The
@@ -272,9 +272,9 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	for (const t of named.asTyped) flat(t, chorus(t));
 	for (const t of named.drawn) rise(t, chorus(t));
 
-	// The rest of what changed, three bars at level 1: a note up the scale for each line.
-	section(also, [Dm, Bb, [Csus, 2], [C, 2]], 1);
-	named.listed.forEach((t, i) => marimba(t, [69, 72, 74, 77, 79][i], 0.13, true));
+	// More of what changed, two bars at level 1: a note up the chord for each line, for up to five.
+	section(also, [Dm, [Csus, 2], [C, 2]], 1);
+	named.listed.forEach((t, i) => marimba(t, [69, 74, 77, 81, 86][i], 0.13, true));
 
 	// The end card: the home chord held under its bass and a kick, the click on the tagline, a bell up
 	// the scale for each word the tagline gains, which the cut has half open on eighth notes, Clawd's

@@ -7,7 +7,7 @@
 // reader asked for or sent: stretches from the keyboard, opened and closed (0.4.0, in the second reply
 // of the same take), the Claude desktop app (0.2.0, in three pictures cut from a recording of its
 // window), the style toolbar (0.5.0), phrases that say their point (0.6.0, on a card), a table in a
-// stretch under release 0.5.6 and under this one (0.6.0), and a list of the rest. The end card gives
+// stretch under release 0.5.6 and under this one (0.6.0), and three more of the rest. The end card gives
 // the install and update commands.
 // compose.mjs --release=0.6.0 loads it into release.html with take.mjs's four takes and the three
 // pictures.
@@ -65,10 +65,9 @@
 		trial: 'Over two weeks of real sessions, half on each guide, with a model judging every phrase in view:<br>phrases that were only a label fell from 11% to 3% with Opus 5.5, and from 11% to 1% with Fable 5.2.',
 		table: 'You reported tables written as raw pipes.',
 		tableSmall: '0.6.0 · a table in a stretch is drawn as a table',
-		// In the order they were released.
+		// Three of the rest, in the order they were released; the changelog has the others.
 		alsoKicker: 'And more',
-		also: [['Chinese, Japanese and Thai grow in place', '0.3.6'], ['Lists stay lists', '0.4.0'], ['Select and copy inside a reply', '0.5.0'],
-			['Links open on a ctrl- or alt-click', '0.5.3'], ['Light themes', '0.5.5']],
+		also: [['Chinese, Japanese and Thai grow in place', '0.3.6'], ['Select and copy inside a reply', '0.5.0'], ['Light themes', '0.5.5']],
 		versions: ['0.5.6', '0.6.0'],
 		drew: ['wrote it as typed', 'draws the table'],
 		product: 'cc-stretch',
@@ -402,9 +401,9 @@
 
 	// --- the Claude desktop app: three pictures of one reply, cut from a recording of its window ------
 	// The reply as it arrived, with its third item opened, and with its first opened too. In the desktop
-	// app a phrase is a link, and a click on it swaps the reply for the opened one within a frame (Claude
-	// desktop 5.11492.5 with Claude Code 2.1.325, which the recording shows), so the scene swaps the
-	// pictures on its clicks. The pictures by name, their size in pixels (the crop take.mjs gives),
+	// app a phrase is a link, and in the recording a click on it swaps the reply for the opened one
+	// within a frame (Claude desktop 5.11492.5 with Claude Code 2.1.325, and cc-stretch's hooks as of
+	// commit 0484e8a), so the scene swaps the pictures on its clicks. The pictures by name, their size in pixels (the crop take.mjs gives),
 	// where the panel's top stands and how wide it is drawn; then each click: its beat, and its place
 	// on the picture.
 	const DESKTOP_PICTURES = ['desktop-closed', 'desktop-one', 'desktop-two'], PICTURE = [1980, 1056], PICTURE_TOP = 214, PICTURE_W = 1500;
@@ -510,13 +509,13 @@
 		line('big', 420, COPY.more, 'max-width:none;font-size:118px'),
 		line('small', 590, COPY.moreSmall, `margin:0;opacity:${ease(span(t, 0.5, 0.9))}`),
 	);
-	// The rest of what changed, three bars: a line on each beat from the card's second, and the rest of
-	// the card to read them.
-	const ALSO = 12 * BEAT, LISTED = COPY.also.map((_, i) => (1 + i) * BEAT);
+	// More of what changed, two bars: a line on each beat from the card's second, and the rest of the
+	// card to read them.
+	const ALSO = 8 * BEAT, LISTED = COPY.also.map((_, i) => (1 + i) * BEAT);
 	const alsoCard = (t) => stage(
-		line('kicker', 196, COPY.alsoKicker, 'margin:0'),
-		...COPY.also.map(([what, version], i) => line('', 286 + i * 112, `${what}<span style="margin-left:26px;font:400 30px/1 var(--mono);color:var(--muted)">${version}</span>`,
-			`text-align:center;font:400 62px/1.2 var(--serif);letter-spacing:-.01em;color:var(--ink);opacity:${landed(t, LISTED[i]).toFixed(3)}`)),
+		line('kicker', 310, COPY.alsoKicker, 'margin:0'),
+		...COPY.also.map(([what, version], i) => line('', 414 + i * 132, `${what}<span style="margin-left:28px;font:400 32px/1 var(--mono);color:var(--muted)">${version}</span>`,
+			`text-align:center;font:400 76px/1.2 var(--serif);letter-spacing:-.01em;color:var(--ink);opacity:${landed(t, LISTED[i]).toFixed(3)}`)),
 	);
 
 	// --- the end: the tagline is itself a stretch, and a click opens it -----------------------------
