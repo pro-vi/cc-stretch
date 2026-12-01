@@ -4,11 +4,11 @@
 // open and folds again, and the film moves in on it: two phrases opened, one closed, and a follow-up
 // asked, how to install it. "You liked it": the launch post's upvotes and comments, and seven of those
 // comments with their own upvotes. Then what changed since that post, each change beside what a
-// reader asked for or sent: stretches from the keyboard, opened and closed (0.4.0, in the second reply
-// of the same take), the Claude desktop app (0.2.0, in pictures cut from a recording of its
+// reader asked for or sent: stretches from the keyboard, opened and closed (0.4.0, in the second
+// reply of the same take), the Claude desktop app (0.2.0, in pictures cut from a recording of its
 // window), the style toolbar (0.5.0), phrases that say their point (0.6.0, on a card), a table in a
-// stretch under release 0.5.6 and under this one (0.6.0), and three more of the rest. The end card gives
-// the install and update commands.
+// stretch under release 0.5.6 and under this one (0.6.0), each judged with a pixel cross or tick, and
+// three more of the rest. The end card gives the install and update commands.
 // compose.mjs --release=0.6.0 loads it into release.html with take.mjs's four takes and the
 // pictures.
 (() => {
@@ -151,6 +151,7 @@
 			box-shadow: 0 30px 80px rgba(30,20,10,.28), 0 0 0 1px rgba(0,0,0,.4); }
 		.tag { position: absolute; left: 0; top: 0; font: 400 30px/1 var(--sans); color: var(--muted); white-space: nowrap; }
 		.tag b { margin-right: 20px; font: 400 68px/1 var(--serif); letter-spacing: -.015em; color: var(--ink); }
+		.tag svg { margin-left: 22px; overflow: visible; transform-origin: 50% 50%; }
 		#caption small b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }`;
 	let dom = null;
 	function buildDom() {
@@ -185,8 +186,8 @@
 		panel.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
 	}
 	/** A panel's tag. */
-	function tag(el, x, y, big, small, alpha) {
-		setHtml(el, `<b>${big}</b>${small}`);
+	function tag(el, x, y, big, small, alpha, mark = '') {
+		setHtml(el, `<b>${big}</b>${small}${mark}`);
 		el.style.opacity = alpha;
 		el.style.transform = `translate(${x}px, ${y}px)`;
 	}
@@ -321,6 +322,22 @@
 	const PRESSED = [2 * BEAT, 6 * BEAT], TABLES = 12 * BEAT;
 	// The scale of the two panels, where their tops stand, and the gap between them.
 	const TABLE_S = 0.98, TABLE_TOP = 430, TABLE_GAP = 56;
+	// Each table's verdict, in pixels as Clawd is drawn: a cross for the one written as typed, a tick
+	// for the one drawn. It lands two beats after its click, on the next bar's first beat, on the
+	// score's two chiptune notes for it (music.js). In these takes the table's last cell is written
+	// within those 1.2 seconds and its « comes after; a take whose table opens slower (the plugin
+	// takes up to 1.4 seconds, durationOf in hooks/grow.ts) needs a later beat.
+	const VERDICTS = [
+		{ colour: '#c4533a', rows: ['XX...XX', 'XXX.XXX', '.XXXXX.', '..XXX..', '.XXXXX.', 'XXX.XXX', 'XX...XX'] },
+		{ colour: '#4f9a64', rows: ['......XX', '.....XXX', '....XXX.', 'XX.XXX..', 'XXXXX...', '.XXX....', '..X.....'] },
+	].map(({ colour, rows }) => ({ wide: rows[0].length, high: rows.length, cells: pixelRects(rows, colour) }));
+	const JUDGED = PRESSED.map((at) => at + 2 * BEAT), VERDICT_PX = 7;
+	/** Table `i`'s verdict `since` seconds after it landed, set after the tag's words: it springs in, and before that there is none. */
+	function verdict(i, since) {
+		if (since < 0) return '';
+		const { wide, high, cells } = VERDICTS[i];
+		return `<svg viewBox="0 0 ${wide} ${high}" width="${wide * VERDICT_PX}" height="${high * VERDICT_PX}" shape-rendering="crispEdges" style="transform:scale(${spring(since, 0.4, 1, 2.6, 7).toFixed(3)})">${cells}</svg>`;
+	}
 	function tables({ 'table-before': before, table: now }) {
 		const sides = [before, now].map((take, i) => {
 			const m = take.marks, last = replyOf(frameAt(m.end.t, take));
@@ -343,13 +360,13 @@
 				const takeT = t < click.at ? take.marks.open.t : Math.min(take.marks.end.t, opened + t - click.at);
 				const arrive = ease(span(t, 0.2 + 0.3 * i, 0.6 + 0.3 * i));
 				place(dom.panels[i], rowsAt(takeT), { x, y: TABLE_TOP, s: TABLE_S, alpha: arrive, cols });
-				tag(dom.tags[i], x + 8, TABLE_TOP - 92, COPY.versions[i], COPY.drew[i], arrive);
+				tag(dom.tags[i], x + 8, TABLE_TOP - 92, COPY.versions[i], COPY.drew[i], arrive, verdict(i, t - JUDGED[i]));
 			});
 			setCaption(COPY.table, COPY.tableSmall);
 			pointTo(clicks, t);
 			show('fade', 1 - span(t, 0, 0.35) + span(t, TABLES - 0.35, TABLES));
 		};
-		return { kind: 'custom', len: TABLES, draw, clicks, cues: { tables: [0], asTyped: [PRESSED[0]], drawn: [PRESSED[1]] } };
+		return { kind: 'custom', len: TABLES, draw, clicks, cues: { tables: [0], asTyped: [PRESSED[0]], drawn: [PRESSED[1]], wrong: [JUDGED[0]], right: [JUDGED[1]] } };
 	}
 
 	// --- stretches from the keyboard, in the take's second reply -----------------------------------------

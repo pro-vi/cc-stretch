@@ -174,8 +174,11 @@ function drawClawd(c) {
  * (x, y + 8 × px). It squashes and stretches about its feet, so it stays on the ground it stands on.
  */
 function clawdSvg({ pose = 'idle', colour = '#d97757', px = 14, x = 0, y = 0, sx = 1, sy = 1 }) {
-	const cells = SPRITE[pose].flatMap((line, row) => [...line].flatMap((p, col) => (p === '.' ? [] : [`<rect x="${col}" y="${row}" width="1.02" height="1.02" fill="${PIXEL[p] ?? colour}"/>`])));
-	return `<svg viewBox="0 0 14 8" width="${14 * px}" height="${8 * px}" shape-rendering="crispEdges" style="position:absolute;left:${x}px;top:${y}px;overflow:visible;transform-origin:50% 100%;transform:scale(${sx.toFixed(3)},${sy.toFixed(3)})">${cells.join('')}</svg>`;
+	return `<svg viewBox="0 0 14 8" width="${14 * px}" height="${8 * px}" shape-rendering="crispEdges" style="position:absolute;left:${x}px;top:${y}px;overflow:visible;transform-origin:50% 100%;transform:scale(${sx.toFixed(3)},${sy.toFixed(3)})">${pixelRects(SPRITE[pose], colour)}</svg>`;
+}
+/** A sprite's rows as SVG rects, a unit square for each pixel: `.` is empty, a letter PIXEL names takes its colour, any other `colour`. */
+function pixelRects(rows, colour) {
+	return rows.flatMap((line, row) => [...line].flatMap((p, col) => (p === '.' ? [] : [`<rect x="${col}" y="${row}" width="1.02" height="1.02" fill="${PIXEL[p] ?? colour}"/>`]))).join('');
 }
 
 /** A shape squashed (sy < 1) or stretched (sy > 1) that keeps about the area it covers. */

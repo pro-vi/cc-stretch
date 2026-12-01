@@ -6,12 +6,13 @@
 // downward, alt+↓ and alt+↑ are two notes at once, and the eight clicks on the style toolbar are the
 // tune of their bars, a note to a click, which leads to the next card's chord. "Before" on that card
 // and release 0.5.6's table get one note three times, fading; "Now" and release 0.6.0's table get the
-// rising chord. The opening climbs in sixteenths while the long reply is written and stops on a low
-// fifth as the camera pulls back; the short reply unfolds on a rising chord and folds on a falling
-// one. Each of the launch post's two counts climbs four sixteenths to the note it lands on, each of
-// its comments arrives on a note, and the list's three lines get a note each. The end card holds the
-// home chord under a bell for each word the tagline gains, the boing as Clawd is let go, and its
-// chirp.
+// rising chord, and on the bar after its click each table gets a verdict in the chiptune voice of
+// Clawd's chirp, two falling notes or two rising. The opening climbs in sixteenths while the long
+// reply is written and stops on a low fifth as the camera pulls back; the short reply unfolds on a
+// rising chord and folds on a falling one. Each of the launch post's two counts climbs four
+// sixteenths to the note it lands on, each of its comments arrives on a note, and the list's three
+// lines get a note each. The end card holds the home chord under a bell for each word the tagline
+// gains, the boing as Clawd is let go, and its chirp.
 // The groove comes in four levels (groove, below), and the film rises through them twice. The
 // refresher starts at level 2 and reaches level 3 at its second click; "You liked it" is the first
 // peak, at level 4; "And you asked for more" is a bar's breath at level 1. The keyboard starts again
@@ -21,7 +22,7 @@
 // same two rises (LEVELS, below).
 // window.renderMusic({ total, boings, named }) resolves a 16-bit stereo WAV as base64; named holds the
 // cues the cut's scenes carry, in the film's seconds.
-window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, ({ ctx, out, bus, hz, noise, bell, boing, chirp }) => {
+window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, ({ ctx, out, bus, hz, noise, bell, boing, chirp, square }) => {
 	const BEAT = window.CUT.beat, BAR = 4 * BEAT, STEP = BEAT / 4;
 	const wood = bus(0.8, 0.3), low = bus(1, 0), kit = bus(0.8, 0.12), air = bus(0.7, 0.6);
 
@@ -112,7 +113,7 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	// The clicks, keys and arrivals that play a figure of their own: the marimba's riff rests for the
 	// beat each takes, for the second beat of the desktop app's slower figure, for the beat before
 	// each of the post's counts lands, and from the style toolbar's first click to the end of its bars.
-	const figures = [...named.open, ...named.shut, ...named.label, ...named.point, ...named.asTyped, ...named.drawn, ...named.pressed, ...named.typed, ...named.untyped,
+	const figures = [...named.open, ...named.shut, ...named.label, ...named.point, ...named.asTyped, ...named.drawn, ...named.wrong, ...named.right, ...named.pressed, ...named.typed, ...named.untyped,
 		...named.counted, ...named.counted.map((t) => t - BEAT), ...named.said, ...named.listed, ...named.looks, ...named.linked, ...named.linked.map((t) => t + BEAT),
 		named.looks.at(-1) + BEAT, liked, more, card];
 	const isTaken = (t) => figures.some((from) => t > from - 0.01 && t < from + BEAT - 0.01);
@@ -270,10 +271,15 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	for (const t of named.label) flat(t, bridge(t));
 	for (const t of named.point) rise(t, bridge(t));
 
-	// The tables, three bars at level 4: release 0.5.6's click flat, release 0.6.0's rising.
+	// The tables, three bars at level 4: release 0.5.6's click flat, release 0.6.0's rising. On the
+	// bar after each, its verdict in the chiptune voice of Clawd's chirp: for the cross two notes, low
+	// for that voice, that fall a tritone onto the chord's root; for the tick the chirp's interval, a
+	// rising fifth, from the root.
 	const chorus = section(tables, [F, Am, [Bb, 2], [C, 2]], 4);
 	for (const t of named.asTyped) flat(t, chorus(t));
 	for (const t of named.drawn) rise(t, chorus(t));
+	for (const t of named.wrong) { const { root } = chorus(t); square(t, root + 18, 0.09, 0.045); square(t + 0.11, root + 12, 0.24, 0.045); }
+	for (const t of named.right) { const { root } = chorus(t); square(t, root + 24, 0.08, 0.04); square(t + 0.12, root + 31, 0.14, 0.04); }
 
 	// More of what changed, two bars at level 1: a note up the chord for each line, for up to five.
 	section(also, [Dm, [Csus, 2], [C, 2]], 1);
