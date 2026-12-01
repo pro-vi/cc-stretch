@@ -8,7 +8,8 @@
 // reply of the same take), the Claude desktop app (0.2.0, in pictures cut from a recording of its
 // window), the style toolbar (0.5.0), phrases that say their point (0.6.0, on a card), a table in a
 // stretch under release 0.5.6 and under this one (0.6.0), each judged with a pixel cross or tick, and
-// three more of the rest. The end card gives the install and update commands.
+// three more of the rest. The end card gives the install and update commands. The film's own
+// lettering names a release only in the first card's kicker and in "New in 0.6.0".
 // compose.mjs --release=0.6.0 loads it into release.html with take.mjs's four takes and the
 // pictures.
 (() => {
@@ -49,12 +50,12 @@
 		more: 'And you asked for more.',
 		moreSmall: '18 releases since.',
 		keys: 'You asked for the keyboard.',
-		keysSmall: '0.4.0 · alt+↓ puts a letter on every phrase. Type one, and it opens.',
-		keysShutSmall: '0.4.0 · alt+↑ puts a letter on every «. Type one, and it closes.',
+		keysSmall: 'alt+↓ puts a letter on every phrase. Type one, and it opens.',
+		keysShutSmall: 'alt+↑ puts a letter on every «. Type one, and it closes.',
 		desktop: 'You asked for desktop support, too.',
-		desktopSmall: '0.2.0 · in the Claude desktop app each phrase is a link. 0.6.0 · it grows open in place',
+		desktopSmall: 'In the Claude desktop app each phrase is a link. Now it grows open in place.',
 		style: 'One of you built a style toolbar.',
-		styleSmall: '0.5.0 · /cc-stretch:style marks the phrases your way',
+		styleSmall: '/cc-stretch:style marks the phrases your way.',
 		newKicker: 'New in 0.6.0',
 		named: 'Phrases now say something before you click.',
 		beforeBadge: 'Before',
@@ -65,12 +66,12 @@
 		after: 'The point itself, in a few words',
 		trial: 'Over two weeks of real sessions, half on each guide, with a model judging every phrase in view:<br>phrases that were only a label fell from 11% to 3% with Opus 5.5, and from 11% to 1% with Fable 5.2.',
 		table: 'You reported tables written as raw pipes.',
-		tableSmall: '0.6.0 · a table in a stretch is drawn as a table',
+		tableSmall: 'Now a table in a stretch is drawn as a table.',
 		// Three of the rest, in the order they were released; the changelog has the others.
 		alsoKicker: 'And more',
-		also: [['Chinese, Japanese and Thai grow in place', '0.3.6'], ['Select and copy inside a reply', '0.5.0'], ['Light themes', '0.5.5']],
-		versions: ['0.5.6', '0.6.0'],
-		drew: ['wrote it as typed', 'draws the table'],
+		also: ['Chinese, Japanese and Thai grow in place', 'Select and copy inside a reply', 'Light themes'],
+		// What each table's tag says of it, after its cross or tick.
+		judged: ['written as typed', 'drawn as a table'],
 		product: 'cc-stretch',
 		tagline: ['Short replies that stretch.', 'Short replies from Claude that stretch to the full answer.'],
 		install: '/plugin install cc-stretch --marketplace pro-vi/cc-stretch',
@@ -143,15 +144,16 @@
 	// scale and place covers the same rows exactly: a reply from the question's row on, its last
 	// paragraphs, the style toolbar's rows, or a reply from a take of another width. The film has two,
 	// for the scenes that set two things side by side or one above the other, and a tag for each: a
-	// large word or number and a few small words.
+	// large number or a mark, and a few small words after it.
 	const CSS = `
 		#panels, #pictures { z-index: 2; }
 		.picture img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 		.panel { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: var(--term); border-radius: 18px; overflow: hidden;
 			box-shadow: 0 30px 80px rgba(30,20,10,.28), 0 0 0 1px rgba(0,0,0,.4); }
 		.tag { position: absolute; left: 0; top: 0; font: 400 30px/1 var(--sans); color: var(--muted); white-space: nowrap; }
-		.tag b { margin-right: 20px; font: 400 68px/1 var(--serif); letter-spacing: -.015em; color: var(--ink); }
-		.tag svg { margin-left: 22px; overflow: visible; transform-origin: 50% 50%; }
+		.tag b, .tag svg { margin-right: 20px; }
+		.tag b { font: 400 68px/1 var(--serif); letter-spacing: -.015em; color: var(--ink); }
+		.tag svg { vertical-align: middle; overflow: visible; transform-origin: 50% 50%; }
 		#caption small b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }`;
 	let dom = null;
 	function buildDom() {
@@ -185,9 +187,9 @@
 		panel.style.opacity = alpha;
 		panel.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
 	}
-	/** A panel's tag. */
-	function tag(el, x, y, big, small, alpha, mark = '') {
-		setHtml(el, `<b>${big}</b>${small}${mark}`);
+	/** A panel's tag: `lead`, a number in a <b> or a mark's <svg>, then the words `small`. */
+	function tag(el, x, y, lead, small, alpha) {
+		setHtml(el, `${lead}${small}`);
 		el.style.opacity = alpha;
 		el.style.transform = `translate(${x}px, ${y}px)`;
 	}
@@ -265,8 +267,8 @@
 
 			// The counts show on the short reply's second bell. The short reply's count stays at its own words while it unfolds and folds.
 			const counts = landed(t, ARRIVES + BEAT / 2, 0.3) * (1 - span(t, BESIDE - 0.1, BESIDE + 0.25));
-			tag(dom.tags[0], longX + 8, top - COUNT_RISE, long.words, `${COPY.words} ${COPY.without}`, counts);
-			tag(dom.tags[1], shortX + 8, top - COUNT_RISE, short.words, `${COPY.words} ${COPY.with}`, counts);
+			tag(dom.tags[0], longX + 8, top - COUNT_RISE, `<b>${long.words}</b>`, `${COPY.words} ${COPY.without}`, counts);
+			tag(dom.tags[1], shortX + 8, top - COUNT_RISE, `<b>${short.words}</b>`, `${COPY.words} ${COPY.with}`, counts);
 
 			if (t < WRITTEN) setCaption(COPY.asked, reply.words > 0 ? COPY.writing(reply.words) : '');
 			else if (t < ARRIVES) setCaption(COPY.answered(long.words), COPY.answeredSmall);
@@ -320,11 +322,13 @@
 	// When each take's stretch is clicked, the third beat of the scene's first two bars, and the scene's
 	// length, three bars.
 	const PRESSED = [2 * BEAT, 6 * BEAT], TABLES = 12 * BEAT;
-	// The scale of the two panels, where their tops stand, and the gap between them.
-	const TABLE_S = 0.98, TABLE_TOP = 430, TABLE_GAP = 56;
+	// The scale of the two panels, where their tops stand, the gap between them, and how far a tag
+	// stands above its panel: less than the opening's COUNT_RISE, as a mark's line is lower than a number's.
+	const TABLE_S = 0.98, TABLE_TOP = 430, TABLE_GAP = 56, TAG_RISE = 78;
 	// Each table's verdict, in pixels as Clawd is drawn: a cross for the one written as typed, a tick
-	// for the one drawn. It lands two beats after its click, on the next bar's first beat, on the
-	// score's two chiptune notes for it (music.js). In these takes the table's last cell is written
+	// for the one drawn. It is the table's tag: the mark, then the words. It lands two beats after
+	// its click, on the next bar's first beat, on the score's two chiptune notes for it (music.js).
+	// In these takes the table's last cell is written
 	// within those 1.2 seconds and its « comes after; a take whose table opens slower (the plugin
 	// takes up to 1.4 seconds, durationOf in hooks/grow.ts) needs a later beat.
 	const VERDICTS = [
@@ -332,9 +336,8 @@
 		{ colour: '#4f9a64', rows: ['......XX', '.....XXX', '....XXX.', 'XX.XXX..', 'XXXXX...', '.XXX....', '..X.....'] },
 	].map(({ colour, rows }) => ({ wide: rows[0].length, high: rows.length, cells: pixelRects(rows, colour) }));
 	const JUDGED = PRESSED.map((at) => at + 2 * BEAT), VERDICT_PX = 7;
-	/** Table `i`'s verdict `since` seconds after it landed, set after the tag's words: it springs in, and before that there is none. */
+	/** Table `i`'s mark `since` seconds after its verdict landed: it springs in from a small scale. */
 	function verdict(i, since) {
-		if (since < 0) return '';
 		const { wide, high, cells } = VERDICTS[i];
 		return `<svg viewBox="0 0 ${wide} ${high}" width="${wide * VERDICT_PX}" height="${high * VERDICT_PX}" shape-rendering="crispEdges" style="transform:scale(${spring(since, 0.4, 1, 2.6, 7).toFixed(3)})">${cells}</svg>`;
 	}
@@ -360,7 +363,8 @@
 				const takeT = t < click.at ? take.marks.open.t : Math.min(take.marks.end.t, opened + t - click.at);
 				const arrive = ease(span(t, 0.2 + 0.3 * i, 0.6 + 0.3 * i));
 				place(dom.panels[i], rowsAt(takeT), { x, y: TABLE_TOP, s: TABLE_S, alpha: arrive, cols });
-				tag(dom.tags[i], x + 8, TABLE_TOP - 92, COPY.versions[i], COPY.drew[i], arrive, verdict(i, t - JUDGED[i]));
+				const since = t - JUDGED[i];
+				tag(dom.tags[i], x + 8, TABLE_TOP - TAG_RISE, verdict(i, since), COPY.judged[i], landed(since, 0, 0.08));
 			});
 			setCaption(COPY.table, COPY.tableSmall);
 			pointTo(clicks, t);
@@ -607,7 +611,7 @@
 	const ALSO = 8 * BEAT, LISTED = COPY.also.map((_, i) => (1 + i) * BEAT);
 	const alsoCard = (t) => stage(
 		line('kicker', 310, COPY.alsoKicker, 'margin:0'),
-		...COPY.also.map(([what, version], i) => line('', 414 + i * 132, `${what}<span style="margin-left:28px;font:400 32px/1 var(--mono);color:var(--muted)">${version}</span>`,
+		...COPY.also.map((what, i) => line('', 414 + i * 132, what,
 			`text-align:center;font:400 76px/1.2 var(--serif);letter-spacing:-.01em;color:var(--ink);opacity:${landed(t, LISTED[i]).toFixed(3)}`)),
 	);
 
