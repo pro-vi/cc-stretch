@@ -154,6 +154,8 @@ if (!process.argv.includes('--mux')) {
 await soundtrack();
 await browser.close();
 
+// The film's sound, in kilobits a second.
+const AUDIO_KBPS = 160;
 // One fixed gain to -16 LUFS, measured first, so the level never rides up and down with the music.
 // ffmpeg prints the ebur128 summary on stderr.
 const measured = spawnSync('ffmpeg', ['-hide_banner', '-i', `${OUT}/soundtrack.wav`, '-af', 'ebur128', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
@@ -161,19 +163,20 @@ const loudness = Number(/I:\s+(-?[\d.]+) LUFS/.exec(measured.split('Summary').at
 if (!Number.isFinite(loudness)) throw new Error('could not measure the soundtrack loudness');
 execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(FPS), '-i', `${OUT}/frames/%05d.jpg`, '-i', `${OUT}/soundtrack.wav`,
 	'-filter_complex', `[1:a]volume=${(-16 - loudness).toFixed(2)}dB,alimiter=limit=0.89:level=false,afade=t=in:d=0.2,afade=t=out:st=${(total - 1.2).toFixed(2)}:d=1.2[a]`, '-map', '0:v', '-map', '[a]',
-	'-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-shortest', '-movflags', '+faststart', FINAL]);
+	'-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', `${AUDIO_KBPS}k`, '-shortest', '-movflags', '+faststart', FINAL]);
 const size = statSync(FINAL).size;
 console.log('done', total.toFixed(2), 's ->', FINAL, size, 'bytes');
 
 // A video attached to a GitHub comment or release note plays inline up to 10 MB on a free plan (GitHub
 // Docs, "Attaching files", read 2026-10-16). A film over that gets a copy encoded to fit, in two passes
-// at a fixed bitrate, since CRF sets quality, not size.
+// at a fixed bitrate, since CRF sets quality, not size. Its sound is the film's own, copied: encoded a
+// second time it peaked over full scale (+0.1 dBFS where the film's is -0.9, with ffmpeg 9.0.2's aac).
 const LIMIT = 10_000_000;
 if (size > LIMIT) {
-	const kbps = Math.floor((0.9 * LIMIT * 8) / total / 1000 - 128);
+	const kbps = Math.floor((0.9 * LIMIT * 8) / total / 1000 - AUDIO_KBPS);
 	const web = FINAL.replace(/\.mp4$/, '-web.mp4');
 	const encode = ['-y', '-loglevel', 'error', '-i', FINAL, '-c:v', 'libx264', '-preset', 'slow', '-b:v', `${kbps}k`, '-passlogfile', `${OUT}/enc`];
 	execFileSync('ffmpeg', [...encode, '-pass', '1', '-an', '-f', 'mp4', '/dev/null']);
-	execFileSync('ffmpeg', [...encode, '-pass', '2', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', web]);
+	execFileSync('ffmpeg', [...encode, '-pass', '2', '-c:a', 'copy', '-movflags', '+faststart', web]);
 	console.log('under', LIMIT, 'bytes ->', web, statSync(web).size, 'bytes');
 }
