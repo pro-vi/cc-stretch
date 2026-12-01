@@ -217,3 +217,22 @@ to its `--settings` JSON draws the light theme there, and its dim grey says whic
     settings fails their first step.
   - The checks set no theme, and `film/e2e/tinted.mjs` expects the dark palette's colours: under a
     theme setting whose name does not start with `dark`, its step that opens a stretch fails.
+
+### A stretch in the Claude desktop app
+
+- **Reach:** a session in the Claude desktop app's Code tab, with the plugin installed from a
+  marketplace whose source is a folder: such a session reads the plugin from that folder, and
+  `/reload-plugins` in an open session reads it again (Claude desktop 7.37095.0 with Claude Code
+  2.1.331). Ask a question whose answer is a list: each item is a link.
+- **Drive:**
+  1. Click a link: its phrase grows open in place over about a second and ends in `«`. While it
+     grows it is plain text, with no link.
+  2. Click the `«`: the phrase shrinks back and is a link again.
+  3. Record the window to see the steps: while a phrase grows the reply changes about every 0.1
+     seconds, eight to eleven times for a long form of thirty to forty words.
+- **Writes:** nothing.
+- **Gotchas:**
+  - The app redraws a plugin's reply at most ten times a second, whatever the plugin's timer.
+  - A long form of several lines opens and closes at once.
+  - A reply drawn before a reload keeps its links: the next click on one runs the reloaded code.
+  - No check in `film/e2e/` drives these steps.
