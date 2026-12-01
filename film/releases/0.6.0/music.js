@@ -99,7 +99,7 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 
 	// --- the groove ----------------------------------------------------------------------------------
 	const [first] = named.first, [opening] = named.opening, [writes, written] = named.written, [arrives] = named.arrives, [pickup] = named.pickup, [reply] = named.reply;
-	const [liked] = named.liked, [more] = named.more, [colour] = named.colour, [keyboard] = named.keyboard, [desktop] = named.desktop, [styles] = named.styles;
+	const [liked] = named.liked, [more] = named.more, [keyboard] = named.keyboard, [desktop] = named.desktop, [styles] = named.styles;
 	const [card] = named.card, [tables] = named.tables, [also] = named.also, [end] = named.end;
 	// The clicks, keys and arrivals that play a figure of their own: the marimba's riff rests for the
 	// beat each takes, for the beat before each of the post's counts lands, and from the style
@@ -203,9 +203,8 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	section(more, [Dm]);
 	strum(more, Dm);
 
-	// A colour for what just opened, two bars. Then the keyboard, three: alt+↓ is two notes at once,
-	// and the letter typed opens its phrase as a click does.
-	section(colour, [Bb, C]);
+	// The keyboard, three bars: alt+↓ is two notes at once, and the letter typed opens its phrase as a
+	// click does.
 	const typing = section(keyboard, [F, Am, Bb]);
 	for (const t of named.pressed) { marimba(t, typing(t).tones[1], 0.14, true); marimba(t, typing(t).tones[3], 0.12); }
 	for (const t of named.typed) rise(t, typing(t));
@@ -238,15 +237,15 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	named.listed.forEach((t, i) => marimba(t, [69, 72, 74, 77, 79][i], 0.13, true));
 
 	// The end card: the home chord held under its bass and a kick, the click on the tagline, a bell up
-	// the scale on the nearest sixteenth for each word the tagline gains, Clawd's boing and chirp, and
-	// the home note once more.
+	// the scale for each word the tagline gains, which the cut has half open on eighth notes, Clawd's
+	// boing and chirp, and the home note once more.
 	pad(end, total - end, F.pad, 0.036);
 	bass(end, F.root, 3 * BEAT, 0.055);
 	kick(end, 0.1);
 	strum(end, F, 0.9);
 	for (const t of named.tagline) marimba(t, 81, 0.15, true);
 	const SCALE = [72, 74, 77, 79, 81, 84, 86, 89];
-	[...named.pops].sort((a, b) => a - b).forEach((t, i) => bell(end + Math.round((t - end) / STEP) * STEP, SCALE[i % SCALE.length], 0.055));
+	[...named.pops].sort((a, b) => a - b).forEach((t, i) => bell(t, SCALE[i % SCALE.length], 0.055));
 	for (const t of boings) boing(t);
 	for (const t of named.chirp) chirp(t);
 	const last = end + 2 * BAR;

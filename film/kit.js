@@ -4,6 +4,8 @@
 // first frame, and for a release film window.TAKES, every take its cut names, and window.PICTURES,
 // the URL of every picture it names.
 const W = 1920, H = 1080, CELL_W = 14.4, CELL_H = 33;
+// The caption's band at the frame's top: the camera centres on the frame under it.
+const CAPTION_H = 190;
 // The terminal window around its rows, as kit.css draws it: the title bar's height, and the margins
 // above, beside and below the rows.
 const BAR = 46, PAD_TOP = 14, PAD_SIDE = 18, PAD_FOOT = 18;
@@ -128,7 +130,7 @@ const termFit = () => Math.min((W - 160) / TERM_W, (H - 230) / TERM_H);
 const zoomFor = (s) => s / termFit();
 function placeTerm(zoom, focusRow, lift = 0) {
 	const s = termFit() * zoom;
-	const cx = W / 2, cy = 190 + (H - 190) / 2 + lift;
+	const cx = W / 2, cy = CAPTION_H + (H - CAPTION_H) / 2 + lift;
 	const fy = BAR + PAD_TOP + focusRow * CELL_H;
 	const x = cx - (TERM_W / 2) * s;
 	const y = zoom > 1 ? cy - fy * s : cy - (TERM_H / 2) * s;
@@ -325,7 +327,7 @@ function pointTo(clicks, t) {
 	$('pointer').style.opacity = 1;
 	$('pointer').style.transform = `translate(${lerp(from.x, next.x, k) - 6}px, ${lerp(from.y, next.y, k) - 4}px)`;
 	const r = span(t, next.at, next.at + 0.35);
-	$('ring').style.opacity = r > 0 && r < 1 ? 1 - r : 0;
+	$('ring').style.opacity = t >= next.at && r < 1 ? 1 - r : 0;
 	$('ring').style.transform = `translate(${next.x}px, ${next.y}px) scale(${0.4 + r})`;
 }
 
