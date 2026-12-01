@@ -1,10 +1,11 @@
 import { atom, memberOf, read, update } from 'claude-code'
 import type { ClassicEventOf, ClassicResultOf, EngineInterface, Register, RenderInput, RenderNode, SessionMessage } from 'claude-code'
 
+import { durationOf, grow } from './grow'
 import { GUIDE, takesTrialGuide } from './guide'
-import { codeSpan, hideLongForms, isLinkable, isOpenable, KEY_SEPARATOR, newStreamState, paragraphsOf, parentOf, parse, stretches } from './parse'
+import { codeSpan, hideLongForms, isLinkable, isOpenable, newStreamState, paragraphsOf, parentOf, parse, stretches } from './parse'
 import type { Segment, StreamState, Stretch } from './parse'
-import { isWebLink, namesOf, openedOf, targetsIn, withCloser } from './layout'
+import { frameAsMarkdown, isWebLink, namesOf, openedOf, targetsIn, withCloser, withoutStretch } from './layout'
 import type { Action, OpenedStretch } from './layout'
 import { contrastOn, hex, mix } from './contrast'
 import type { Hex, Rgb } from './contrast'
@@ -17,6 +18,7 @@ const openStretches = atom({ plugin: 'cc-stretch', key: 'open' } as const, [])
 // outlives a reload of the plugin's code, so a session that loaded 0.5.1 still holds them; under the
 // tag they read as absent.
 const seen = atom({ plugin: 'cc-stretch', key: 'seen' } as const, [], { shape: 'opened-stretches' })
+const growingStretch = atom({ plugin: 'cc-stretch', key: 'growing' } as const, null)
 const stretchOrder = atom({ plugin: 'cc-stretch', key: 'order' } as const, { order: {}, count: 0 })
 const newestReply = atom({ plugin: 'cc-stretch', key: 'newest' } as const, '')
 const askedStretch = atom({ plugin: 'cc-stretch', key: 'ask' } as const, null)
@@ -121,6 +123,63 @@ const CHORDS: Record<Action, string> = { open: 'app:diffFileListDown', close: 'a
 const LETTERED_REPLIES = 3
 /** How many of the latest replies drawn by Clients are kept, to find the ones that take letters. */
 const KEPT_DRAWN_REPLIES = 50
+
+// The desktop app draws a reply only when the plugin hands it one, so a growth there is a run of
+// redraws, one each DESKTOP_FRAME_MS: the app takes ten a second (a stretch redrawn every 33 ms
+// changed on screen every 100, with Claude Code 2.1.331 in Claude desktop 7.37095.0). A Client that
+// drew the reply's markdown on the page's own frame clock was refused there: the reply left the
+// screen for as long as the Client stood in its place.
+const DESKTOP_FRAME_MS = 100
+/**
+ * Module state: for each reply growing or shrinking a stretch in the desktop app, by the reply's
+ * member, what ends that growth. `growing` is drawn only while its reply is here, so a growth whose
+ * timer a reload of the plugin dropped is drawn as ended: the open list already says how it ends.
+ */
+const desktopGrowths = new Map<string, () => Promise<void>>()
+
+/**
+ * Grows stretch `key` of the reply `member` open in the desktop app, or shrinks it shut: `growing`
+ * says how much of its long form shows, written now and then each DESKTOP_FRAME_MS until `duration`
+ * milliseconds after `startedAt`, and cleared as the growth ends. The caller changes the open list
+ * right after, so the growth ends as that list already draws the stretch. A reply has one growth at
+ * a time: a press that lands during one starts its own, and the one it replaces is drawn as ended.
+ */
+async function growInDesktop($: EngineInterface, member: string, { key, isOpening, startedAt, duration }: { key: string; isOpening: boolean; startedAt: number; duration: number }): Promise<void> {
+  const growing = memberOf(growingStretch, { requestId: member })
+  let isDrawing = false
+  const stop = () => {
+    frames.cancel()
+    last.cancel()
+  }
+  const end = async () => {
+    stop()
+    if (desktopGrowths.get(member) !== end) return
+    desktopGrowths.delete(member)
+    await update($, growing, () => null)
+  }
+  const frame = async () => {
+    // A growth another one replaced stops its own timers.
+    if (desktopGrowths.get(member) !== end) return stop()
+    if (isDrawing) return
+    isDrawing = true
+    try {
+      const at = (((await timeOf($)) ?? Infinity) - startedAt) / duration
+      if (desktopGrowths.get(member) !== end) return
+      if (at < 1) await update($, growing, () => ({ key, progress: isOpening ? at : 1 - at }))
+      else await end()
+    } catch {
+      await end().catch(() => undefined)
+    } finally {
+      isDrawing = false
+    }
+  }
+  const frames = $.clock.every(DESKTOP_FRAME_MS, () => void frame())
+  // The growth ends on its own timer too: a stretch left part grown has no link to press, and a hook
+  // that refuses one period ends the frames.
+  const last = $.clock.after(duration, () => void end().catch(() => undefined))
+  desktopGrowths.set(member, end)
+  await update($, growing, () => ({ key, progress: isOpening ? 0 : 1 }))
+}
 
 /**
  * A reply drawn by Clients: its text, whether any of its rows are on screen, and its paragraphs that
@@ -511,26 +570,33 @@ export const register: Register = (on, options) => {
     // one Markdown whose closed stretches are links that open in place, each open one ending in a «.
     if (e.surface === 'desktop') {
       const { Markdown } = $.ui.resolve(e)
-      const open = memberOf(openStretches, { requestId: `${e.requestId}#desktop` })
+      const member = `${e.requestId}#desktop`
+      const open = memberOf(openStretches, { requestId: member })
+      const [openKeys, growth] = await Promise.all([read($, open), read($, memberOf(growingStretch, { requestId: member }))])
       const links: string[] = []
-      const text = linkedMarkdown(parts, await read($, open), all, links)
+      const text = linkedMarkdown(parts, openKeys, all, links, desktopGrowths.has(member) ? growth : null)
       // Open that stretch, or close it with every stretch inside it. Opening one is what the next
       // prompt reports, as a press in the terminal is.
       const press = async (href: string) => {
         const [action, index] = href.slice(HREF.length).split('/')
         const stretch = all[Number(index)]
-        if (stretch === undefined) return
-        const { key } = stretch
-        if (action === 'close') {
-          await update($, open, list => list.filter(k => k !== key && !k.startsWith(key + KEY_SEPARATOR)))
-          return
-        }
-        if (action !== 'open') return
-        await update($, open, list => (list.includes(key) ? list : [...list, key]))
+        if (stretch?.long === undefined || (action !== 'open' && action !== 'close')) return
+        const { key, long } = stretch
+        const isOpening = action === 'open'
+        // A long form of several lines opens and closes at once, as a block of markdown half arrived
+        // (a list mark alone, a fence not closed) is drawn as another block; so does any long form
+        // where the engine has no clock to pace a growth by.
+        const startedAt = writeOpen(long).trim().includes('\n') ? undefined : await timeOf($)
+        // A growth that could not start leaves the press to open or close at once.
+        if (startedAt !== undefined) await growInDesktop($, member, { key, isOpening, startedAt, duration: durationOf(long) }).catch(() => undefined)
+        // A closing leaves the stretches inside it open while it shrinks, as the terminal does: what
+        // they still hold in the list is dropped when the stretch next opens.
+        await update($, open, list => (isOpening ? [...withoutStretch(list, key), key] : list.filter(k => k !== key)))
+        if (!isOpening) return
         const opened = openedOf(stretch, namesOf(parts))
         await update($, seen, list => (list.some(was => isSameStretch(was, opened)) ? list : [...list, opened]))
       }
-      return <Markdown key="stretch" text={text} pressableLinks={links} onLinkPress={link => void press(link.href)} />
+      return <Markdown key="stretch" text={text} pressableLinks={links} onLinkPress={link => press(link.href)} />
     }
 
     const marker = e.props.isFirstOfReply ? '⏺ ' : '  '
@@ -784,20 +850,23 @@ function highlightsOf(places: ReadonlyMap<string, number>, palette: readonly { h
 /**
  * A reply as markdown for the desktop: each closed stretch a link, each open one its long form then a
  * «, on a line of its own after a rule or a code fence. A link names its stretch by its place in `all`, not by its key, which can hold any character and
- * run past the 2048 characters a `pressableLinks` entry may have (Claude Code 2.1.295).
+ * run past the 2048 characters a `pressableLinks` entry may have (Claude Code 2.1.295). The stretch
+ * `growth` names is drawn as that share of its long form's added words, with no link and no «,
+ * whether it is open or not: ten redraws a second leave no frames to ease in and out with.
  */
-function linkedMarkdown(parts: Segment[], open: readonly string[], all: Stretch[], links: string[]): string {
+function linkedMarkdown(parts: Segment[], open: readonly string[], all: Stretch[], links: string[], growth: { key: string; progress: number } | null = null): string {
   return parts
     .map(part => {
       if (typeof part === 'string') return part
       if (!isOpenable(part) || part.long === undefined) return part.short
       // A short form over several lines is drawn open, or as written when its long form is empty.
-      if (!isLinkable(part)) return part.long.length === 0 ? part.short : linkedMarkdown(part.long, open, all, links)
+      if (!isLinkable(part)) return part.long.length === 0 ? part.short : linkedMarkdown(part.long, open, all, links, growth)
+      if (growth?.key === part.key) return frameAsMarkdown(grow(part.short, part.long, growth.progress, nested => linkedMarkdown([nested], open, all, links)))
       const index = all.indexOf(part)
       if (open.includes(part.key)) {
         const close = `${HREF}close/${index}`
         links.push(close)
-        return withCloser(linkedMarkdown(part.long, open, all, links), `[«](${close})`, '\n\n')
+        return withCloser(linkedMarkdown(part.long, open, all, links, growth), `[«](${close})`, '\n\n')
       }
       const href = `${HREF}open/${index}`
       links.push(href)
@@ -822,6 +891,15 @@ function labelOf(short: string): string {
   }
 
   return label + plain(short.slice(from))
+}
+
+/** The engine's time in milliseconds, or undefined where it gives none. */
+async function timeOf($: EngineInterface): Promise<number | undefined> {
+  try {
+    return await $.clock.now()
+  } catch {
+    return undefined
+  }
 }
 
 /** A reply with every stretch drawn as its long form. */

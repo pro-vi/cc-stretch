@@ -9,6 +9,11 @@ declare module 'claude-code' {
        * different words.
        */
       seen: Shaped<{ source: string; name: string }[]>
+      /**
+       * Per reply drawn in the desktop app: the stretch growing open or shrinking shut there, and how
+       * much of its long form shows, 0 to 1; null while none is.
+       */
+      growing: StateFamily<{ key: string; progress: number } | null>
       /** Per group of tool calls: whether the reader opened it. */
       groups: StateFamily<boolean>
       /**

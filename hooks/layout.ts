@@ -2,7 +2,7 @@
 // runs, wrapped to the region's width, so a press can be matched to the phrase under it. Claude
 // Code draws every paragraph without a stretch with its own markdown.
 
-import { closeAfter, closesFence, codeSpan, drawnAs, isLinkable, isRule, openingFence, stretches } from './parse'
+import { closeAfter, closesFence, codeSpan, drawnAs, isLinkable, isRule, KEY_SEPARATOR, openingFence, stretches } from './parse'
 import type { Segment, Stretch } from './parse'
 
 /** What a press on a pressable phrase does to its stretch. */
@@ -101,6 +101,24 @@ export function tint(colour: string, word: string): string {
 export function asArriving(text: string): string {
   const isBare = (line: string) => isRule(line) || openingFence(line) !== undefined
   return text.split('\n').map(line => (isBare(line) ? line : `${ARRIVING}${line}${ARRIVING_END}`)).join('\n')
+}
+
+/**
+ * One frame of a growth (`grow`) as markdown for a surface that draws it itself: without the
+ * arriving marks, and on each arriving line without the last `**` or backtick that has no partner
+ * yet, which markdown draws as written (in CommonMark a mark with no partner is text) until the
+ * word holding its partner arrives. A lone `*` or `_` of italics is left in and shows for those frames.
+ */
+export function frameAsMarkdown(frame: string): string {
+  const paired = (line: string, mark: string) => {
+    if ((line.split(mark).length - 1) % 2 === 0) return line
+    const at = line.lastIndexOf(mark)
+    return line.slice(0, at) + line.slice(at + mark.length)
+  }
+  return frame
+    .split('\n')
+    .map(line => (line.startsWith(ARRIVING) ? paired(paired(line.slice(ARRIVING.length, line.length - ARRIVING_END.length), '`'), '**') : line))
+    .join('\n')
 }
 
 /** Whether a word is markdown syntax rather than text: a bullet, a list number, a rule, a fence, a pipe, a heading mark. */
@@ -375,6 +393,11 @@ export function targetsIn(parts: Segment[], open: readonly string[], action: Act
         return [...(action === 'close' ? [part] : []), ...targetsIn(part.long, open, action)]
     }
   })
+}
+
+/** The open list `open` without stretch `key` and every stretch inside it. */
+export function withoutStretch(open: readonly string[], key: string): string[] {
+  return open.filter(k => k !== key && !k.startsWith(`${key}${KEY_SEPARATOR}`))
 }
 
 /**

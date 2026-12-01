@@ -262,8 +262,13 @@ export function growthOf(short: string, long: Segment[]): Record<Side, number> &
 }
 
 /** How many words and nested stretches a growth adds, to pace it. */
-export function lengthOf(long: Segment[]): number {
+function lengthOf(long: Segment[]): number {
   return tokenize(long).filter(token => token.kind !== 'space').length
+}
+
+/** How long a long form takes to grow open or shrink shut, in milliseconds: longer for more words, up to 1.4 seconds. */
+export function durationOf(long: Segment[]): number {
+  return 1000 * Math.min(1.4, 0.45 + lengthOf(long) / 70)
 }
 
 function tokenize(long: Segment[]): Token[] {

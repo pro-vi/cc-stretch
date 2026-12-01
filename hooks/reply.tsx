@@ -1,9 +1,9 @@
 import type { ClientModule, ClientPointerEvent, ClientSurface, TextProps } from 'claude-code'
 
-import { grow, lengthOf } from './grow'
-import { continuationOf, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, targetsIn, tint, widthOf, withCloser, withLeadIns } from './layout'
+import { durationOf, grow } from './grow'
+import { continuationOf, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, targetsIn, tint, widthOf, withCloser, withLeadIns, withoutStretch } from './layout'
 import type { Action, OpenedStretch, Row, Run } from './layout'
-import { isLinkable, KEY_SEPARATOR, parse } from './parse'
+import { isLinkable, parse } from './parse'
 import { DEFAULT_LOOK, drawsHighlight, lookProps } from './look'
 import type { Hex } from './contrast'
 import type { DrawnLook } from './look'
@@ -478,10 +478,10 @@ function openOrClose(surface: ClientSurface<State>, action: Action, key: string,
 
   // A stretch still shrinking when another press lands is closed at once, so what can be pressed is
   // judged without it: a press inside it, or a letter put up before it closed, does nothing.
-  const open = state.growth !== null && !state.growth.isOpening ? closed(state.open, state.growth.key) : state.open
+  const open = state.growth !== null && !state.growth.isOpening ? withoutStretch(state.open, state.growth.key) : state.open
   const stretch = targetsIn(shown.segments, open, action).find(one => one.key === key)
   if (stretch?.long === undefined) return false
-  const duration = 1000 * Math.min(1.4, 0.45 + lengthOf(stretch.long) / 70)
+  const duration = durationOf(stretch.long)
   const acted = asked ?? state.asked
   if (action === 'open') {
     const next = [...open.filter(k => k !== stretch.key), stretch.key]
@@ -521,7 +521,7 @@ function tick(surface: ClientSurface<State>) {
     return
   }
   // A shrunk stretch, and every stretch inside it, leaves the open list as its growth ends.
-  const open = growth.isOpening ? state.open : closed(state.open, growth.key)
+  const open = growth.isOpening ? state.open : withoutStretch(state.open, growth.key)
   surface.setState({ ...state, open, growth: null })
   if (!growth.isOpening) surface.post({ open } satisfies ReplyPost)
 }
@@ -529,10 +529,6 @@ function tick(surface: ClientSurface<State>) {
 /** Whether `rows` draw a link that does `action` to stretch `key`. */
 function hasLink(rows: Row[], action: Action, key: string): boolean {
   return rows.some(row => row.some(run => run.link?.action === action && run.link.key === key))
-}
-
-function closed(open: string[], key: string): string[] {
-  return open.filter(k => k !== key && !k.startsWith(`${key}${KEY_SEPARATOR}`))
 }
 
 function styleOf(run: DrawnRun, look: DrawnLook): TextProps {

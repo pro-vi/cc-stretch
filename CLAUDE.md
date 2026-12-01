@@ -26,7 +26,9 @@ and in time a guide chosen for each model Claude Code runs.
   beside the current guide, held-out tasks included. A variant that passes them is then adopted on
   a trial in live sessions, counted by `bench/live.ts` (`bench/README.md`, Adopting a guide).
 - How a stretch is drawn: `hooks/layout.ts`, `hooks/grow.ts` and `hooks/reply.tsx`. While a
-  stretch grows or shrinks, the words already on screen stay where they are.
+  stretch grows or shrinks, the words already on screen stay where they are. In the Claude desktop
+  app `hooks/register.tsx` hands the reply over as markdown and the app lays it out; whether the
+  words stay where they are there is not checked.
 
 ## Checks
 

@@ -6,7 +6,7 @@ import { grow } from '../hooks/grow'
 import { contrastOn } from '../hooks/contrast'
 import { GUIDE, takesTrialGuide } from '../hooks/guide'
 import { DEFAULT_LOOK, lookOf, marksSetting } from '../hooks/look'
-import { asArriving, hrefAt, layout, leadInOf, link, linkAt, namesOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
+import { asArriving, frameAsMarkdown, hrefAt, layout, leadInOf, link, linkAt, namesOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
 import { closeAfter, hideLongForms, newStreamState, paragraphsOf, parse, stretches } from '../hooks/parse'
 import type { Stretch } from '../hooks/parse'
 import Reply from '../hooks/reply'
@@ -887,6 +887,21 @@ describe('layout', () => {
   })
 })
 
+describe('a frame of a growth as markdown', () => {
+  test('loses its arriving marks, and the last ** or backtick with no partner on an arriving line', () => {
+    expect(frameAsMarkdown(asArriving('the **cache key'))).toBe('the cache key')
+    expect(frameAsMarkdown(asArriving('the **cache** key'))).toBe('the **cache** key')
+    expect(frameAsMarkdown(asArriving('the **cache** key **hashes'))).toBe('the **cache** key hashes')
+    expect(frameAsMarkdown(asArriving('run `npm'))).toBe('run npm')
+    expect(frameAsMarkdown(asArriving('run `npm test` and `git'))).toBe('run `npm test` and git')
+  })
+
+  test('leaves a line that is not arriving as written', () => {
+    expect(frameAsMarkdown('the **cache key')).toBe('the **cache key')
+    expect(frameAsMarkdown(asArriving('---\nthe **cache'))).toBe('---\nthe cache')
+  })
+})
+
 describe('paragraphs', () => {
   test('cuts at blank lines outside stretches and fences, and keeps plain neighbours together', async () => {
     const text = ['Plain one.', '', 'Plain two.', '', 'With {{a|a long', '', 'form}}.', '', '```', '', '```', 'After.'].join('\n')
@@ -1677,7 +1692,7 @@ describe('desktop app', () => {
   const OUTER = 'on a stale cache'
   const INNER = `${OUTER} › , set in one file`
 
-  test('a stretch is a link that grows in place, and « shrinks it with what it holds', async $ => {
+  test('a stretch is a link that opens in place, and « closes it with what it holds', async $ => {
     const ui = await mountReply($, FULLSCREEN, REPLY, 'desktop')
     const press = (action: 'open' | 'close', key: string) => ui.press({ key: 'stretch', link: { href: linkTo(action, key) } })
     expect(await ui.find({ type: 'Client' })).toBeUndefined()
@@ -1699,6 +1714,89 @@ describe('desktop app', () => {
     expect(await shown(ui)).toContain('Braces in code stay: `{{a|b}}`.')
     await press('open', 'The fix is one line.')
     expect(await shown(ui)).toContain('key: {{hash}}')
+    await ui.unmount()
+  })
+
+  test('with a clock, a press grows the long form open over several redraws, and « shrinks it shut', async ($, on) => {
+    const clock = mock.clock(on)
+    const ui = await mountReply($, FULLSCREEN, REPLY, 'desktop')
+    const opened = `The build fails because the cache key hashes only \`package.json\`[, set in one file](${linkTo('open', INNER)}) [«](${linkTo('close', OUTER)}).`
+    const closed = `The build fails [on a stale cache](${linkTo('open', OUTER)}).`
+    const firstLine = async () => (await shown(ui)).split('\n')[0] ?? ''
+    /** What each redraw shows as the clock moves two seconds on, a tenth at a time. */
+    const frames = async () => {
+      const seen: string[] = []
+      for (let tick = 0; tick < 20; tick++) {
+        await clock.advance(100)
+        const frame = await firstLine()
+        if (seen.at(-1) !== frame) seen.push(frame)
+      }
+      return seen
+    }
+
+    await ui.press({ key: 'stretch', link: { href: linkTo('open', OUTER) } })
+    // The growth starts as the short form is written, with no link to press, and no « until it ends.
+    expect(await firstLine()).toBe('The build fails on a stale cache.')
+    const opening = await frames()
+    expect(opening.length).toBeGreaterThan(4)
+    expect(opening.at(-1)).toBe(opened)
+    for (const frame of opening.slice(0, -1)) expect(frame).not.toContain('«')
+
+    await ui.press({ key: 'stretch', link: { href: linkTo('close', OUTER) } })
+    // The shrinking starts as the long form is written, its « gone.
+    expect(await firstLine()).toBe(opened.replace(/ \[«\]\([^)]*\)/, ''))
+    const closing = await frames()
+    expect(closing.length).toBeGreaterThan(4)
+    expect(closing.at(-1)).toBe(closed)
+
+    // A stretch open inside one that shrinks stays open until the shrinking ends, and is closed when
+    // its parent next opens.
+    await ui.press({ key: 'stretch', link: { href: linkTo('open', OUTER) } })
+    await frames()
+    await ui.press({ key: 'stretch', link: { href: linkTo('open', INNER) } })
+    await frames()
+    expect(await firstLine()).toContain(', set in `ci/cache.ts`')
+    await ui.press({ key: 'stretch', link: { href: linkTo('close', OUTER) } })
+    expect(await firstLine()).toContain(', set in `ci/cache.ts`')
+    expect((await frames()).at(-1)).toBe(closed)
+    await ui.press({ key: 'stretch', link: { href: linkTo('open', OUTER) } })
+    expect((await frames()).at(-1)).toBe(opened)
+
+    // A long form of several lines opens at once, clock or no clock.
+    await ui.press({ key: 'stretch', link: { href: linkTo('open', 'The fix is one line.') } })
+    expect(await shown(ui)).toContain(`key: {{hash}}\n\`\`\`\n\n[«](${linkTo('close', 'The fix is one line.')})`)
+    await ui.unmount()
+  })
+
+  test('a press that lands while a stretch grows or shrinks ends that at once and starts its own', async ($, on) => {
+    const clock = mock.clock(on)
+    const text = 'First {{the cache is stale|the cache is stale because its key never changes}}. Then {{one line fixes it|one line in the workflow file fixes it}}.'
+    const ui = await mountReply($, FULLSCREEN, text, 'desktop')
+    const press = (action: 'open' | 'close', key: string) => ui.press({ key: 'stretch', link: { href: linkTo(action, key, text) } })
+    const first = `the cache is stale because its key never changes [«](${linkTo('close', 'the cache is stale', text)})`
+    const second = `one line in the workflow file fixes it [«](${linkTo('close', 'one line fixes it', text)})`
+
+    await press('open', 'the cache is stale')
+    await clock.advance(200)
+    expect(await shown(ui)).not.toContain('«')
+    await press('open', 'one line fixes it')
+    // The first is open at once, with its «; the second has begun, with none yet.
+    expect(await shown(ui)).toContain(first)
+    expect(await shown(ui)).not.toContain(second)
+    await clock.advance(2000)
+    expect(await shown(ui)).toBe(`First ${first}. Then ${second}.`)
+
+    await press('close', 'the cache is stale')
+    await clock.advance(200)
+    await press('close', 'one line fixes it')
+    // The first is a link again at once, while the second shrinks.
+    expect(await shown(ui)).toContain(`First [the cache is stale](${linkTo('open', 'the cache is stale', text)}).`)
+    await clock.advance(2000)
+    const settled = `First [the cache is stale](${linkTo('open', 'the cache is stale', text)}). Then [one line fixes it](${linkTo('open', 'one line fixes it', text)}).`
+    expect(await shown(ui)).toBe(settled)
+    // Nothing is left running: more time changes nothing.
+    await clock.advance(5000)
+    expect(await shown(ui)).toBe(settled)
     await ui.unmount()
   })
 

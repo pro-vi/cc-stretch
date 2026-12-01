@@ -18,8 +18,8 @@ In a Claude Code session:
 
 In the terminal, clicks need Claude Code's fullscreen renderer. `/tui fullscreen` switches to it,
 restarting and resuming your session. If stretches still show open, or replies come with none, see
-[Limits](#limits). In the Claude desktop app stretches are links: click one to open it in place,
-click `«` to close it. No setting needed.
+[Limits](#limits). In the Claude desktop app stretches are links: click one and it grows open in
+place, click `«` and it shrinks back. No setting needed.
 
 To update, run `claude plugin update cc-stretch@cc-stretch` in a shell, or open `/plugin`, find
 cc-stretch under Installed and choose Update now. As of Claude Code 2.1.302 a plugin from this
@@ -150,6 +150,9 @@ never lose your place.
   working with 2.1.304 in PowerShell ([#1](https://github.com/pro-vi/cc-stretch/issues/1)).
 - A terminal session that also has the desktop app attached shows the markup while a reply streams,
   because the desktop builds its links from it.
+- In the Claude desktop app a stretch grows and shrinks in steps, ten a second, because the app
+  redraws a plugin's reply no faster (Claude Code 2.1.331 in Claude desktop 7.37095.0). A long form
+  of several lines opens and closes at once there.
 
 ## Development
 
