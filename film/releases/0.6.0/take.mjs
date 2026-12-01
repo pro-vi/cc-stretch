@@ -4,8 +4,9 @@
 // reply, so the film can show all of it at once. `main` runs with the plugin: it opens the style
 // toolbar and picks the tinted highlight with no marks, asks, opens two stretches of the reply, closes
 // the first, asks how to install it, puts a letter over each phrase with alt+↓ and types the letter of
-// one in the second reply, and then tries other styles on the toolbar, back to the one it began with.
-// Nothing is saved, so no setting changes. `table` and `table-before` ask for one stretch whose long
+// one in the second reply, closes that one with alt+↑ and its letter, tries other styles on the
+// toolbar, back to the one it began with, and last opens every phrase of the first reply, so the film
+// can count the words that reply holds in all. Nothing is saved, so no setting changes. `table` and `table-before` ask for one stretch whose long
 // form holds a table and open it: the first with this repo's plugin, the second with release 0.5.6,
 // which wrote a table as typed. For that one, put the release's plugin where BEFORE names:
 //   mkdir -p film/out/releases/0.6.0/plugin-0.5.6
@@ -13,8 +14,11 @@
 // Writes out/releases/0.6.0/take-plain, take, take-table and take-table-before.
 //   node film/releases/0.6.0/take.mjs          all four, one after the other
 //   node film/releases/0.6.0/take.mjs table    one of them
-// The film opens on how much shorter the reply with the plugin is, and a reply's length differs from
-// one session to the next: record `plain` a few times and keep the longest.
+// The film opens on the two replies side by side, and on the one with the plugin with every phrase
+// open, and a reply differs from one session to the next: record `plain` and `main` a few times,
+// moving each recording's folder aside before the next, and keep the pair where the reply with the
+// plugin, every phrase open, says what the plain one says. Among such pairs, keep the one whose plain
+// reply is longest.
 // The film also shows three pictures of one reply in the Claude desktop app, which no script here makes:
 // out/releases/0.6.0/pictures/desktop-closed.png, desktop-one.png and desktop-two.png. As done with
 // Claude desktop 5.11492.5, which bundled Claude Code 2.1.325: in a session of the desktop app, with
@@ -25,13 +29,13 @@
 // recorded at twice that size with a margin of 68 pixels on each side; another reply or window
 // needs its own, and PICTURE in cut.js is the crop's size, as LINKED there is each click's place on it.
 //   ffmpeg -ss <seconds> -i <recording> -frames:v 1 -vf crop=1980:1056:280:520 desktop-closed.png
-import { ALT_DOWN, REPO, sleep, startTake } from '../../recorder.mjs';
+import { ALT_DOWN, ALT_UP, REPO, sleep, startTake } from '../../recorder.mjs';
 
 const OUT = `${REPO}/film/out/releases/0.6.0`;
 // The demo session reads the person's own instructions too; the first sentences keep the take to the
 // feature. The rest is what the README and the LICENSE say of the plugin, which Claude would
 // otherwise have to guess.
-const APPEND = 'This session is a recorded product demo for a general audience. Write in English only, answer from the question alone without using any tools, and do not end replies with a status block or any closing summary. '
+const APPEND = 'This session is a recorded product demo for a general audience. Write in English only, answer from the question alone without using any tools, and do not end replies with a status block or any closing summary. Answer the question asked, and leave setup and settings for when they are asked about. '
 	+ 'Facts about cc-stretch, for a question about it from someone who has never used it: it is a plugin for Claude Code. With it, Claude\'s replies arrive short, and each marked phrase grows in place when clicked: new words open up around the words already read, which never move. A click on the « after an opened phrase shrinks it back. Claude is told which phrases the reader opened, so it does not assume the rest was read. '
 	+ 'The idea is stretchtext, which Ted Nelson described in 1967; it never caught on, because someone had to write every level of a text by hand, which a language model now does. '
 	+ 'To install it, run /plugin install cc-stretch --marketplace pro-vi/cc-stretch in a Claude Code session, then /tui fullscreen, because clicks in the terminal need the fullscreen layout. '
@@ -85,9 +89,9 @@ async function plain() {
 }
 
 async function main() {
-	// 60 rows: the reply, what the clicks add to it, the second reply, what the typed letter adds to that
-	// and the toolbar all stay on one screen, so nothing scrolls and every row keeps its place through
-	// the take.
+	// 60 rows: the first reply with every phrase open, the second reply with its phrase open, and the
+	// toolbar all stay on one screen, so nothing scrolls and every row keeps its place through the take.
+	// rowOf stops the take if a question has left the screen.
 	const take = await startTake({ out: `${OUT}/take`, append: APPEND, cols: 80, rows: 60 });
 	const lines = () => take.text().split('\n');
 	const toolbarRow = (label) => lines().find((r) => r.startsWith(label)) ?? '';
@@ -111,9 +115,20 @@ async function main() {
 	}
 	// Under the tinted highlight with no marks, a closed stretch is a phrase on a colour of its own,
 	// between the question and the toolbar.
+	/** The row a question stands on, which must still be on screen. */
+	const rowOf = (question) => {
+		const row = lines().findIndex((r) => r.startsWith(`❯ ${question}`));
+		if (row === -1) throw new Error(`"${question}" is no longer on screen:\n${take.text()}`);
+		return row;
+	};
 	const closed = () => {
-		const rows = lines(), from = rows.findIndex((r) => r.startsWith(`❯ ${QUESTION}`)), to = rows.findIndex((r) => r.startsWith('marks '));
+		const from = rowOf(QUESTION), to = lines().findIndex((r) => r.startsWith('marks '));
 		return take.highlighted().filter((p) => p.row > from && p.row < to);
+	};
+	/** Presses `keys`, marks it as `name`, and gives the letters it put on the second reply, in the order the plugin hands them out. */
+	const lettersOver = async (name, keys) => {
+		const letters = await take.press(name, keys), asked = rowOf(FOLLOW_UP);
+		return letters.filter((l) => l.row > asked).sort((a, b) => LETTERS.indexOf(a.letter) - LETTERS.indexOf(b.letter));
 	};
 	const isAfter = (p, q) => p.row > q.row || (p.row === q.row && p.col > q.col);
 	/** The closed stretches that are items of a list: the row's text before the stretch is only a list marker. */
@@ -161,8 +176,7 @@ async function main() {
 
 		// Letters over the phrases, and the letter of one in the second reply typed, as a reader choosing
 		// would: its second list item's, or failing a list its first phrase's.
-		const asked2 = lines().findIndex((r) => r.startsWith(`❯ ${FOLLOW_UP}`));
-		const letters = (await take.press('letters', ALT_DOWN)).filter((l) => l.row > asked2).sort((a, b) => LETTERS.indexOf(a.letter) - LETTERS.indexOf(b.letter));
+		const letters = await lettersOver('letters', ALT_DOWN);
 		const lettered = lines();
 		const listed = letters.filter((l) => /^\s*(?:[-*+]|\d+[.)])\s/.test(lettered[l.row] ?? ''));
 		const pick = listed[1] ?? letters[0];
@@ -172,6 +186,14 @@ async function main() {
 		await take.type(pick.letter);
 		await take.settle(1500, 15000);
 		await sleep(2200);
+		// Letters over each «, and the letter of the second reply's typed: it closes what the first letter opened.
+		const [shut] = await lettersOver('letters2', ALT_UP);
+		if (shut === undefined) throw new Error(`alt+up put no letter on the second reply:\n${take.text()}`);
+		await sleep(1400);
+		take.mark('typed2', shut);
+		await take.type(shut.letter);
+		await take.settle(1500, 15000);
+		await sleep(1800);
 		take.mark('keyed');
 
 		// Other styles, one click each, and back to the tinted highlight with no marks.
@@ -190,6 +212,17 @@ async function main() {
 		await pressToolbar('bare', 'marks ', 'underline', { isChosen: false });
 		await sleep(1200);
 		take.mark('end');
+
+		// Every phrase of the first reply opened, a click each, those inside an opened one too.
+		const folded = () => { const asked = rowOf(FOLLOW_UP); return closed().filter((p) => p.row < asked); };
+		for (let clicks = 1; folded().length > 0; clicks++) {
+			if (clicks > 20) throw new Error(`the first reply still holds a closed stretch after 20 clicks:\n${take.text()}`);
+			await take.click(`unfold${clicks}`, folded()[0]);
+			await take.settle(1200, 15000);
+			await sleep(400);
+		}
+		await sleep(800);
+		take.mark('unfolded');
 	} finally {
 		await take.finish();
 	}

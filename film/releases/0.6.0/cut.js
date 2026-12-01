@@ -1,13 +1,14 @@
 // The 0.6.0 film, in three parts. "First, a refresher": two takes ask what cc-stretch is and where the
 // idea comes from, so the replies on screen explain it. The reply written without the plugin is shown
-// whole, the reply written with it is set beside it at the same scale, and the film moves in on that
-// one: two phrases opened, one closed, and a follow-up asked, how to install it. "You liked it": the
-// launch post's upvotes and comments, and seven of those comments with their own upvotes. Then what
-// changed since that post, each change beside what a reader asked for or sent: stretches from the
-// keyboard (0.4.0, in the second reply of the same take), the Claude desktop app (0.2.0, in three
-// pictures cut from a recording of its window), the style toolbar (0.5.0), phrases that say their
-// point (0.6.0, on a card), a table in a stretch under release 0.5.6 and under this one (0.6.0), and a
-// list of the rest. The end card gives the install and update commands.
+// whole, the reply written with it is set beside it at the same scale, unfolds to its every phrase
+// open and folds again, and the film moves in on it: two phrases opened, one closed, and a follow-up
+// asked, how to install it. "You liked it": the launch post's upvotes and comments, and seven of those
+// comments with their own upvotes. Then what changed since that post, each change beside what a
+// reader asked for or sent: stretches from the keyboard, opened and closed (0.4.0, in the second reply
+// of the same take), the Claude desktop app (0.2.0, in three pictures cut from a recording of its
+// window), the style toolbar (0.5.0), phrases that say their point (0.6.0, on a card), a table in a
+// stretch under release 0.5.6 and under this one (0.6.0), and a list of the rest. The end card gives
+// the install and update commands.
 // compose.mjs --release=0.6.0 loads it into release.html with take.mjs's four takes and the three
 // pictures.
 (() => {
@@ -22,6 +23,9 @@
 		sameSmall: (n) => `${n} words. Each highlighted phrase holds more.`,
 		without: 'without the plugin',
 		with: 'with cc-stretch',
+		opened: 'with every phrase open',
+		inside: 'The rest is inside the phrases.',
+		insideSmall: (n) => `Every phrase open: ${n} words.`,
 		words: 'words',
 		click: 'Click a phrase. It grows right where it is.',
 		clickSmall: 'The new words arrive in colour.',
@@ -31,19 +35,21 @@
 		next: 'Ask a follow-up.',
 		nextSmall: 'The next reply arrives short, too.',
 		// The launch post, r/ClaudeCode, posted 2026-10-14: its counts, and seven of its comments with
-		// their upvotes, as they stood on 2026-11-26. The releases since are 0.2.0 to 0.6.0, by the tags
-		// and this one.
+		// their upvotes, as they stood on 2026-11-26; the third is the middle sentence of its comment.
+		// The releases since are 0.2.0 to 0.6.0, by the tags and this one.
 		liked: 'You liked it.',
 		likedWhere: 'r/ClaudeCode · 14 October 2026',
 		upvotes: [1528, 'upvotes'],
 		comments: [130, 'comments'],
-		said: [['It’s like if TLDR and ELI5 had a baby.', 266], ['and Tim Berners Lee', 20], ['TBLDRLI5', 4],
+		said: [['It’s like if TLDR and ELI5 had a baby.', 266], ['and Tim Berners Lee', 20],
+			['I’ve tried so many different attempts at reducing<br>cognitive load and this just immediately works -<br>absolutely stunning product design/execution.', 12],
 			['It’s wild how we live in a world where one shot<br>video games evoke eye-rolling, but then something<br>like this strikes me as very cool. Props, OP.', 39],
 			['I don’t know anything,<br>but that seems like a great idea.', 54], ['ooooh.', 8], ['aaaaah.', 5]],
 		more: 'And you asked for more.',
 		moreSmall: '18 releases since.',
 		keys: 'You asked for the keyboard.',
 		keysSmall: '0.4.0 · alt+↓ puts a letter on every phrase. Type one, and it opens.',
+		keysShutSmall: '0.4.0 · alt+↑ puts a letter on every «. Type one, and it closes.',
 		desktop: 'You asked for desktop support, too.',
 		desktopSmall: '0.2.0 · in the Claude desktop app, each phrase is a link that opens in place',
 		style: 'One of you built a style toolbar.',
@@ -132,7 +138,7 @@
 	// scale and place covers the same rows exactly: a reply from the question's row on, its last
 	// paragraphs, the style toolbar's rows, or a reply from a take of another width. The film has two,
 	// for the scenes that set two things side by side or one above the other, and a tag for each: a
-	// large word and a few small ones, or as a count the number over its words.
+	// large word or number and a few small words.
 	const CSS = `
 		#panels, #pictures { z-index: 2; }
 		.picture img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
@@ -140,9 +146,6 @@
 			box-shadow: 0 30px 80px rgba(30,20,10,.28), 0 0 0 1px rgba(0,0,0,.4); }
 		.tag { position: absolute; left: 0; top: 0; font: 400 30px/1 var(--sans); color: var(--muted); white-space: nowrap; }
 		.tag b { margin-right: 20px; font: 400 68px/1 var(--serif); letter-spacing: -.015em; color: var(--ink); }
-		.tag.count { width: 420px; line-height: 1.3; white-space: normal; }
-		.tag.count b { display: block; margin: 0; font-size: 96px; line-height: 1.05; }
-		.tag.right { text-align: right; }
 		#caption small b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }`;
 	let dom = null;
 	function buildDom() {
@@ -162,18 +165,22 @@
 	}
 	const panelHeight = (rows) => PAD_TOP + rows * CELL_H + PAD_FOOT;
 	const panelWidth = (cols) => cols * CELL_W + 2 * PAD_SIDE;
-	/** Draws `rows` in a panel, a table's border as lines that meet; `cols` is the width in cells of the take they come from, the main take's unless given. */
-	function place(panel, rows, { x, y, s, alpha, cols = COLS }) {
+	/**
+	 * Draws `rows` in a panel, a table's border as lines that meet; `cols` is the width in cells of the
+	 * take they come from, the main take's unless given, and `height` cuts the panel off that many of
+	 * its own pixels down, where it otherwise holds all its rows.
+	 */
+	function place(panel, rows, { x, y, s, alpha, cols = COLS, height }) {
 		rowsInto(panel.firstChild, rows, true);
 		panel.firstChild.style.width = `${cols * CELL_W}px`;
 		panel.firstChild.style.height = `${rows.length * CELL_H}px`;
 		panel.style.width = `${panelWidth(cols)}px`;
+		panel.style.height = height === undefined ? '' : `${height.toFixed(2)}px`;
 		panel.style.opacity = alpha;
 		panel.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) scale(${s.toFixed(4)})`;
 	}
-	/** A panel's tag, in the classes `as` names besides its own. */
-	function tag(el, x, y, big, small, alpha, as = '') {
-		el.className = `tag ${as}`;
+	/** A panel's tag. */
+	function tag(el, x, y, big, small, alpha) {
 		setHtml(el, `<b>${big}</b>${small}`);
 		el.style.opacity = alpha;
 		el.style.transform = `translate(${x}px, ${y}px)`;
@@ -187,15 +194,20 @@
 	}
 
 	// --- the opening: one reply without the plugin, then the same question with it ------------------
-	// When each part of the opening ends: the question alone, the reply being written, the pull back
-	// to the whole of it, the two replies side by side, and the move in on the short one. The short
-	// reply arrives on a beat, ARRIVES, and the pull back takes PULL seconds.
-	const ALONE = BEAT, WRITTEN = 6 * BEAT, WHOLE = 9 * BEAT, ARRIVES = 10 * BEAT, BESIDE = 14 * BEAT, INTRO = 16 * BEAT, PULL = 1.3;
+	// The opening's times, each on a beat. Until ALONE the question stands alone; until WRITTEN the
+	// reply is written, and from there the camera pulls back to the whole of it, over PULL seconds. On
+	// WHOLE the long reply moves aside, and on ARRIVES the short one arrives beside it. On UNFOLD the
+	// short one opens to the reply as the take left it, every phrase open, and on FOLD it closes again,
+	// each over TURN seconds, the three sixteenths the score's figure for it runs. On BESIDE the long
+	// reply leaves and the film moves in on the short one, until INTRO, where the opening ends.
+	const ALONE = BEAT, WRITTEN = 6 * BEAT, WHOLE = 9 * BEAT, ARRIVES = 10 * BEAT, UNFOLD = 12 * BEAT, FOLD = 16 * BEAT, BESIDE = 18 * BEAT, INTRO = 20 * BEAT, PULL = 1.3, TURN = 0.75 * BEAT;
 	// The scale the reply is read at as it is written, and where its newest row and its top are held.
 	const READ = 1.5, EDGE = 905, TOP = 232;
-	// The band the two whole replies stand in, side by side at one scale: the scale that fits the long
-	// one into the band, or MOST if that is smaller, which leaves room beside them for the counts.
-	const WHOLE_TOP = 222, WHOLE_FOOT = 1042, MOST = 0.5, GAP = 60;
+	// The two whole replies side by side at one scale, their tops level, each under its count, which
+	// stands COUNT_RISE above it: the scale that fits the long one between WHOLE_TOP and WHOLE_FOOT, or
+	// MOST if that is smaller, which fits the two across the frame; the long one stands in the middle
+	// of that band.
+	const WHOLE_TOP = 318, WHOLE_FOOT = 1042, MOST = 0.7, GAP = 60, COUNT_RISE = 92;
 	// The first take scene's framing, which the opening ends on: the question's row under the caption
 	// and the whole reply in view. The command that opened the style toolbar stands above the question.
 	const FIRST = { s: 1.3, focus: 19 };
@@ -204,6 +216,9 @@
 
 	function intro({ main, plain }) {
 		const long = replyOf(frameAt(plain.marks.end.t, plain)), short = shortReply(main);
+		// The same reply as the take ended, every phrase of it open.
+		const open = replyOf(frameAt(main.marks.unfolded.t, main));
+		if (open.from !== short.from) throw new Error('the take ends with its first question on another row than it was asked on: the screen scrolled, and the reply with every phrase open is not the first one');
 		// The take seconds the writing spans: from just before the reply's first row to its last.
 		const begun = plain.frames.find((f) => f.t > plain.marks.asked.t && replyOf(f).words > 0).t - 0.15;
 		const ended = plain.frames.find((f) => replyOf(f).words === long.words).t + 0.1;
@@ -215,6 +230,7 @@
 		const top = (WHOLE_TOP + WHOLE_FOOT - fullH * fitS) / 2, wide = TERM_W * fitS;
 		const longX = (W - 2 * wide - GAP) / 2, shortX = longX + wide + GAP;
 		const [longPanel, shortPanel] = dom.panels;
+		const shortH = panelHeight(short.rows.length), openH = panelHeight(open.rows.length);
 
 		const draw = (t) => {
 			show('termlayer', 1);
@@ -228,26 +244,30 @@
 			const s = READ * (fitS / READ) ** back;
 			const footY = lerp(readY + fullH * READ, top + fullH * fitS, back);
 			const aside = ease(span(t, WHOLE, WHOLE + 0.8)), leave = ease(span(t, BESIDE, BESIDE + 0.7));
-			const centreX = lerp(lerp(W / 2, longX + wide / 2, aside), -400, leave);
+			const centreX = lerp(lerp(W / 2, longX + wide / 2, aside), -wide, leave);
 			place(longPanel, t < WRITTEN ? reply.rows : long.rows, { x: centreX - (TERM_W * s) / 2, y: t < WRITTEN ? readY : footY - fullH * s, s, alpha: 1 - leave });
-			// The short reply arrives beside it at the same scale, then grows to the place the terminal
-			// takes in the next scene, where the terminal itself fades in under it.
+			// The short reply arrives beside it at the same scale. It unfolds to its every phrase open, in a
+			// panel that grows to that reply's height, and folds again. Then it grows to the place the
+			// terminal takes in the next scene, where the terminal itself fades in under it.
 			drawRows(frameAt(main.marks.replied.t + 0.3, main));
 			const cam = placeTerm(zoomFor(FIRST.s), FIRST.focus);
 			const grow = ease(span(t, BESIDE, INTRO - 0.15));
 			const at = { x: lerp(shortX, cam.x, grow), y: lerp(top, cam.y + (BAR + short.from * CELL_H) * cam.s, grow), s: fitS * (cam.s / fitS) ** grow };
-			place(shortPanel, short.rows, { ...at, alpha: landed(t, ARRIVES, 0.3) });
+			const unfolded = ease(span(t, UNFOLD, UNFOLD + TURN)) - ease(span(t, FOLD, FOLD + TURN));
+			place(shortPanel, (unfolded > 0 ? open : short).rows, { ...at, alpha: landed(t, ARRIVES, 0.3), height: lerp(shortH, openH, unfolded) });
 			$('term-wrap').style.opacity = span(t, INTRO - 0.45, INTRO - 0.1);
 
-			const counts = ease(span(t, ARRIVES + 0.3, ARRIVES + 0.7)) * (1 - span(t, BESIDE - 0.1, BESIDE + 0.25));
-			tag(dom.tags[0], longX - 460, top + 10, long.words, `${COPY.words}<br>${COPY.without}`, counts, 'count right');
-			tag(dom.tags[1], shortX + wide + 40, top + 10, short.words, `${COPY.words}<br>${COPY.with}`, counts, 'count');
+			// The counts show on the short reply's second bell, and the short one's runs up and down as it unfolds and folds.
+			const counts = landed(t, ARRIVES + BEAT / 2, 0.3) * (1 - span(t, BESIDE - 0.1, BESIDE + 0.25));
+			tag(dom.tags[0], longX + 8, top - COUNT_RISE, long.words, `${COPY.words} ${COPY.without}`, counts);
+			tag(dom.tags[1], shortX + 8, top - COUNT_RISE, Math.round(lerp(short.words, open.words, unfolded)), `${COPY.words} ${unfolded > 0.5 ? COPY.opened : COPY.with}`, counts);
 
 			if (t < WRITTEN) setCaption(COPY.asked, reply.words > 0 ? COPY.writing(reply.words) : '');
 			else if (t < ARRIVES) setCaption(COPY.answered(long.words), COPY.answeredSmall);
+			else if (t >= UNFOLD && t < FOLD) setCaption(COPY.inside, COPY.insideSmall(open.words));
 			else setCaption(COPY.same, COPY.sameSmall(short.words));
 		};
-		return { kind: 'custom', len: INTRO, draw, cues: { opening: [0], written: [ALONE, WRITTEN], arrives: [ARRIVES], pickup: [BESIDE] } };
+		return { kind: 'custom', len: INTRO, draw, cues: { opening: [0], written: [ALONE, WRITTEN], arrives: [ARRIVES], unfold: [UNFOLD], fold: [FOLD], pickup: [BESIDE] } };
 	}
 
 	// --- other marks for the phrases ------------------------------------------------------------------
@@ -256,34 +276,33 @@
 	// end again.
 	const LOOKS = ['colour', 'swatch', 'underline', 'none', 'bold', 'tinted', 'unbold', 'bare'];
 	const LEAD = 3 * BEAT, STYLE = 12 * BEAT;
-	// The scale of the scene's two panels, where the upper one's top stands, the gap between them, and
-	// the toolbar's rows: its marks and its highlights.
-	const STYLE_S = 1.1, STYLE_TOP = 208, STYLE_GAP = 18, TOOLBAR_ROWS = 2;
+	// The largest scale the scene's two panels take, the band they stand in one over the other, the gap
+	// between them, and the toolbar's rows: its marks and its highlights.
+	const STYLE_MOST = 1.25, STYLE_TOP = 208, STYLE_FOOT = H - 30, STYLE_GAP = 18, TOOLBAR_ROWS = 2;
 	function styles(main) {
 		const m = main.marks, last = frameAt(m.end.t, main);
 		const texts = textsOf(last), tool = texts.findIndex((text) => text.startsWith('marks '));
-		const x = (W - TERM_W * STYLE_S) / 2, toolY = H - 30 - panelHeight(TOOLBAR_ROWS) * STYLE_S;
-		// Both replies, from the first one's first row to the row above the line that times the last: as
-		// many of their last rows as fit above the toolbar, from the start of a paragraph.
+		// Both replies, from the first one's first row to the row above the line that times the last.
 		const top = replyOf(last).first;
 		let foot = lastDone(texts, tool) - 1;
 		while (foot > top && texts[foot].trim() === '') foot--;
-		const fits = Math.floor(((toolY - STYLE_GAP - STYLE_TOP) / STYLE_S - PAD_TOP - PAD_FOOT) / CELL_H);
-		let first = Math.max(top, foot + 1 - fits);
-		while (first > top && first <= foot && texts[first - 1].trim() !== '') first++;
+		// The two panels at the scale that fits them in the band, or STYLE_MOST if that is smaller, in the band's middle.
+		const tall = panelHeight(foot + 1 - top), toolTall = panelHeight(TOOLBAR_ROWS);
+		const s = Math.min(STYLE_MOST, (STYLE_FOOT - STYLE_TOP - STYLE_GAP) / (tall + toolTall));
+		const x = (W - TERM_W * s) / 2, y = (STYLE_TOP + STYLE_FOOT - (tall + toolTall) * s - STYLE_GAP) / 2, toolY = y + tall * s + STYLE_GAP;
 		// The screen keeps its rows through these clicks, so the last frame's places hold for every frame.
-		const cutOf = (frame) => (frame.styled ??= { reply: frame.rows.slice(first, foot + 1), toolbar: frame.rows.slice(tool, tool + TOOLBAR_ROWS) });
+		const cutOf = (frame) => (frame.styled ??= { reply: frame.rows.slice(top, foot + 1), toolbar: frame.rows.slice(tool, tool + TOOLBAR_ROWS) });
 		// The toolbar's panel as a camera on its rows: a panel has no title bar. The pointer glides to the
 		// first click and darts to each one after, in about the fifth of a second the beat leaves it.
-		const cam = { x, y: toolY - BAR * STYLE_S, s: STYLE_S };
+		const cam = { x, y: toolY - BAR * s, s };
 		const clicks = LOOKS.map((name, i) => ({ at: LEAD + i * BEAT, travel: i === 0 ? 1 : 0.2, ...cellToScreen(cam, m[name].row - tool, m[name].col) }));
 		// A look shows from its click as it stood in the take just before the next one, the last as the take ended.
 		const shownAt = (t) => { const next = clicks.findIndex((c) => c.at > t); return next === -1 ? m.end.t : m[LOOKS[next]].t - 0.1; };
 		const draw = (t) => {
 			panelsOnly();
 			const cut = cutOf(frameAt(shownAt(t), main)), arrive = ease(span(t, 0.25, 0.7));
-			place(dom.panels[0], cut.reply, { x, y: STYLE_TOP, s: STYLE_S, alpha: 1 });
-			place(dom.panels[1], cut.toolbar, { x, y: toolY + 40 * (1 - arrive), s: STYLE_S, alpha: arrive });
+			place(dom.panels[0], cut.reply, { x, y, s, alpha: 1 });
+			place(dom.panels[1], cut.toolbar, { x, y: toolY + 40 * (1 - arrive), s, alpha: arrive });
 			setCaption(COPY.style, COPY.styleSmall);
 			pointTo(clicks, t);
 			show('fade', 1 - span(t, 0, 0.35) + span(t, STYLE - 0.35, STYLE));
@@ -329,10 +348,12 @@
 	}
 
 	// --- stretches from the keyboard, in the take's second reply -----------------------------------------
-	// Three scenes on one panel: the reply as it stood, which ends as alt+↓ is pressed; the letters over
-	// its phrases, which ends as one is typed; and that phrase opening. A scene's keys land as it ends
-	// (release.html), so each press is on a beat. The panel stands between the caption and the keycaps:
-	// its top, the lowest its foot may reach, and the largest scale it takes.
+	// Five scenes on one panel, a bar each: the reply as it stood, which ends as alt+↓ is pressed; the
+	// letters over its phrases, which ends as one is typed; that phrase opening, which ends as alt+↑ is
+	// pressed; the letters over each «, which ends as one is typed; and the phrase closing. A scene's
+	// keys land as it ends (release.html), so each press is on a bar's first beat. The panel stands
+	// between the caption and the keycaps: its top, the lowest its foot may reach, and the largest
+	// scale it takes.
 	const KEYS_TOP = 226, KEYS_FOOT = 836, KEYS_MOST = 1.45;
 	function keyboard(take) {
 		const m = take.marks, cols = m.size.cols;
@@ -346,32 +367,33 @@
 			const from = texts.findLastIndex((text, i) => i < done && /^❯\s+\S/.test(text));
 			return (frame.keyCrop = frame.rows.slice(from, done + 1));
 		};
-		// The panel keeps the height the reply has once its phrase is open.
-		const tall = cropOf(frameAt(m.keyed.t - 0.1, take)).length;
+		// The panel keeps the height the reply has while its phrase is open.
+		const tall = cropOf(frameAt(m.letters2.t - 0.2, take)).length;
 		const s = Math.min(KEYS_MOST, (KEYS_FOOT - KEYS_TOP) / panelHeight(tall)), x = (W - panelWidth(cols) * s) / 2;
 		// A frame's rows at that height, kept on the frame, so a panel that shows the same frame again is not drawn again.
 		const rowsAt = (takeT) => { const frame = frameAt(takeT, take); return (frame.keyRows ??= [...cropOf(frame), ...Array(tall).fill([])].slice(0, tall)); };
-		const lettered = after(m.letters.t), opened = after(m.typed.t);
-		// Each scene: how long it lasts; the take second it shows `k` of the way through, `t` seconds in (a
-		// still, the letters from their first frame to the letter typed, the phrase opening in the take's
-		// own time); the keys pressed as it ends; and the cue at its start, which for the second and the
-		// third is the press that ended the scene before.
+		const lettered = after(m.letters.t), opened = after(m.typed.t), relettered = after(m.letters2.t), shut = after(m.typed2.t);
+		const OPENS = COPY.keysSmall, SHUTS = COPY.keysShutSmall;
+		// Each scene: the take second it shows `k` of the way through, `t` seconds in (a still, the
+		// letters from their first frame to the letter typed, the phrase opening or closing in the take's
+		// own time); the keys pressed as it ends; the cue at its start, which after the first is the
+		// press that ended the scene before; and the caption's small line.
 		const parts = [
-			{ len: 3 * BEAT, shows: () => m.letters.t - 0.2, keys: ['⌥', '↓'], cue: 'keyboard' },
-			{ len: 4 * BEAT, shows: (k) => lerp(lettered, m.typed.t, k), keys: [m.typed.letter.toUpperCase()], cue: 'pressed' },
-			{ len: 5 * BEAT, shows: (k, t) => Math.min(m.keyed.t - 0.1, opened + t), cue: 'typed' },
+			{ shows: () => m.letters.t - 0.2, keys: ['⌥', '↓'], cue: 'keyboard', says: OPENS },
+			{ shows: (k) => lerp(lettered, m.typed.t, k), keys: [m.typed.letter.toUpperCase()], cue: 'pressed', says: OPENS },
+			{ shows: (k, t) => Math.min(m.letters2.t - 0.2, opened + t), keys: ['⌥', '↑'], cue: 'typed', says: OPENS },
+			{ shows: (k) => lerp(relettered, m.typed2.t, k), keys: [m.typed2.letter.toUpperCase()], cue: 'pressed', says: SHUTS },
+			{ shows: (k, t) => Math.min(m.keyed.t - 0.1, shut + t), cue: 'untyped', says: SHUTS },
 		];
-		const total = parts.reduce((sum, part) => sum + part.len, 0);
-		let from = 0;
-		return parts.map(({ len, shows, keys, cue }) => {
-			const start = from;
-			from += len;
+		const len = 4 * BEAT, total = parts.length * len;
+		return parts.map(({ shows, keys, cue, says }, i) => {
+			const start = i * len;
 			const draw = (t) => {
 				panelsOnly();
 				dom.panels[1].style.opacity = 0;
 				place(dom.panels[0], rowsAt(shows(t / len, t)), { x, y: KEYS_TOP, s, alpha: 1, cols });
-				setCaption(COPY.keys, COPY.keysSmall);
-				// One fade in and one out over the three scenes.
+				setCaption(COPY.keys, says);
+				// One fade in and one out over the five scenes.
 				show('fade', 1 - span(start + t, 0, 0.35) + span(start + t, total - 0.35, total));
 			};
 			return { kind: 'custom', len, draw, keys, cues: { [cue]: [0] } };
@@ -456,8 +478,9 @@
 	const LIKED = 20 * BEAT, COUNTED = [2 * BEAT, 3 * BEAT];
 	// For each comment of COPY.said: where its centre is, its tilt in degrees, the size of its text,
 	// and the beat it arrives on. Two arrive on a half beat, each right after the comment above it in
-	// the thread, and the score gives a half beat its higher note.
-	const SAID = [[700, 492, -1.5, 58, 4], [600, 670, 2, 40, 6], [1150, 706, -3, 40, 6.5], [1350, 888, 1.5, 38, 8], [470, 902, -2, 40, 11], [1490, 452, 4, 44, 13], [1690, 566, -3, 44, 13.5]];
+	// the thread, and the score gives a half beat its higher note. The two long ones arrive early, to
+	// be read.
+	const SAID = [[700, 492, -1.5, 58, 4], [450, 668, 2, 40, 4.5], [480, 884, -1.5, 34, 6], [1400, 890, 1.5, 36, 8], [1180, 690, -3, 40, 11], [1490, 452, 4, 44, 13], [1690, 566, -3, 44, 13.5]];
 	const SAID_AT = SAID.map((placed) => placed[4] * BEAT);
 	const arrow = (size, fill) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" style="display:block"><path d="M12 2 22 13h-6v9H8v-9H2z" fill="${fill}"/></svg>`;
 	/** One of the post's counts, centred on `x`: it runs up to `number` through the beat before `at`, and rings as it lands. */
@@ -535,7 +558,7 @@
 			// Each growth starts at the first frame that changed after its press (changed, in kit.js).
 			const grown = (mark, len, words, rest = {}) => shot(len, changed(mark.t), changed(mark.t) + len, words, { growth: true, ...rest });
 			const SAME = [COPY.same, COPY.sameSmall(shortReply(take).words)], CLICKED = [COPY.click, COPY.clickSmall], BETWEEN = [COPY.between, COPY.betweenSmall];
-			const FOLD = [COPY.fold, ''], NEXT = [COPY.next, COPY.nextSmall];
+			const CLOSING = [COPY.fold, ''], NEXT = [COPY.next, COPY.nextSmall];
 			// The camera moves in while a phrase opens, and holds the question's row under the caption at
 			// every scale. How long each opening and the closing are held. The take scenes together last
 			// eight bars, with the three clicks on phrases at the start of the second, the fourth and the sixth.
@@ -555,7 +578,7 @@
 				shot(2 * BEAT, changed(m.open1.t) + GROW, m.open2.t, CLICKED, { ...NEAR, click: m.open2 }),
 				grown(m.open2, GROW, BETWEEN, { ...NEAR, cues: { open: [0] } }),
 				shot(2 * BEAT, changed(m.open2.t) + GROW, m.close.t, BETWEEN, { ...CLOSER, click: m.close }),
-				grown(m.close, SHUT, FOLD, { ...CLOSER, cues: { shut: [0] } }),
+				grown(m.close, SHUT, CLOSING, { ...CLOSER, cues: { shut: [0] } }),
 				shot(1.5 * BEAT, m.asked2.t + 0.3, second - 0.1, NEXT, CLOSER),
 				shot(2.5 * BEAT, second - 0.1, timed - 0.05, NEXT, CLOSER),
 				shot(4 * BEAT, m.replied2.t - 0.2, m.replied2.t, NEXT, CLOSER),
