@@ -26,14 +26,16 @@ function frameAt(takeT, take = window.TAKE) {
 }
 
 /**
- * A recorded growth shows each distinct screen it captured for the same share of the first
- * GROWTH seconds, whatever the gaps between captures were, then plays the rest of the take.
+ * A recorded growth shows each distinct screen it captured for the same share of its first
+ * seconds, whatever the gaps between captures were, then plays the rest of the take: GROWTH
+ * seconds, or as many as the scene's `growth` gives when that is a number.
  */
 const GROWTH = 1.1;
 function evenFrame(seg, local) {
+	const seconds = seg.growth === true ? GROWTH : seg.growth;
 	seg.steps ??= window.TAKE.frames.filter((f) => f.t >= seg.from && f.t <= seg.from + 1.8);
-	if (seg.steps.length === 0 || local >= GROWTH) return frameAt(Math.max(seg.from + 1.8, lerp(seg.from, seg.to, local / (seg.b - seg.a))));
-	return seg.steps[Math.min(seg.steps.length - 1, Math.floor((local / GROWTH) * seg.steps.length))];
+	if (seg.steps.length === 0 || local >= seconds) return frameAt(Math.max(seg.from + 1.8, lerp(seg.from, seg.to, local / (seg.b - seg.a))));
+	return seg.steps[Math.min(seg.steps.length - 1, Math.floor((local / seconds) * seg.steps.length))];
 }
 
 // --- drawing helpers -------------------------------------------------------------------------

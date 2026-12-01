@@ -5,11 +5,11 @@
 // asked, how to install it. "You liked it": the launch post's upvotes and comments, and seven of those
 // comments with their own upvotes. Then what changed since that post, each change beside what a
 // reader asked for or sent: stretches from the keyboard, opened and closed (0.4.0, in the second reply
-// of the same take), the Claude desktop app (0.2.0, in three pictures cut from a recording of its
+// of the same take), the Claude desktop app (0.2.0, in pictures cut from a recording of its
 // window), the style toolbar (0.5.0), phrases that say their point (0.6.0, on a card), a table in a
 // stretch under release 0.5.6 and under this one (0.6.0), and three more of the rest. The end card gives
 // the install and update commands.
-// compose.mjs --release=0.6.0 loads it into release.html with take.mjs's four takes and the three
+// compose.mjs --release=0.6.0 loads it into release.html with take.mjs's four takes and the
 // pictures.
 (() => {
 	const COPY = {
@@ -23,9 +23,7 @@
 		sameSmall: (n) => `${n} words. Each highlighted phrase holds more.`,
 		without: 'without the plugin',
 		with: 'with cc-stretch',
-		opened: 'with every phrase open',
 		inside: 'The rest is inside the phrases.',
-		insideSmall: (n) => `Every phrase open: ${n} words.`,
 		words: 'words',
 		click: 'Click a phrase. It grows right where it is.',
 		clickSmall: 'The new words arrive in colour.',
@@ -41,17 +39,20 @@
 		likedWhere: 'r/ClaudeCode · 14 October 2026',
 		upvotes: [1528, 'upvotes'],
 		comments: [130, 'comments'],
+		// A comment given as lines stretches after it arrives: each line is [short, long], a short form
+		// made of the comment's own words, in order, and the line as written; a line with no short
+		// form opens from nothing.
 		said: [['It’s like if TLDR and ELI5 had a baby.', 266], ['and Tim Berners Lee', 20],
-			['I’ve tried so many different attempts at reducing<br>cognitive load and this just immediately works -<br>absolutely stunning product design/execution.', 12],
-			['It’s wild how we live in a world where one shot<br>video games evoke eye-rolling, but then something<br>like this strikes me as very cool. Props, OP.', 39],
-			['I don’t know anything,<br>but that seems like a great idea.', 54], ['ooooh.', 8], ['aaaaah.', 5]],
+			[[['', 'I’ve tried so many different attempts at reducing'], ['this just immediately works', 'cognitive load and this just immediately works -'], ['', 'absolutely stunning product design/execution.']], 12],
+			[[['', 'It’s wild how we live in a world where one shot'], ['', 'video games evoke eye-rolling, but then something'], ['this strikes me as very cool.', 'like this strikes me as very cool. Props, OP.']], 39],
+			[[['', 'I don’t know anything,'], ['a great idea.', 'but that seems like a great idea.']], 54], [[['oh.', 'ooooh.']], 8], [[['ah.', 'aaaaah.']], 5]],
 		more: 'And you asked for more.',
 		moreSmall: '18 releases since.',
 		keys: 'You asked for the keyboard.',
 		keysSmall: '0.4.0 · alt+↓ puts a letter on every phrase. Type one, and it opens.',
 		keysShutSmall: '0.4.0 · alt+↑ puts a letter on every «. Type one, and it closes.',
 		desktop: 'You asked for desktop support, too.',
-		desktopSmall: '0.2.0 · in the Claude desktop app, each phrase is a link that opens in place',
+		desktopSmall: '0.2.0 · in the Claude desktop app each phrase is a link. 0.6.0 · it grows open in place',
 		style: 'One of you built a style toolbar.',
 		styleSmall: '0.5.0 · /cc-stretch:style marks the phrases your way',
 		newKicker: 'New in 0.6.0',
@@ -82,6 +83,11 @@
 	// The score's beat, in seconds: a hundred to the minute, four to a bar. Every scene lasts a whole
 	// number of beats, or of half beats, and every click lands on a beat, where music.js plays its note.
 	const BEAT = 0.6;
+	// How long a phrase takes to open or close in the terminal scenes: a beat, the four sixteenths
+	// that the four notes of its rising or falling figure take (music.js), so more words arrive on
+	// each note. The opening's panel turns in three (TURN): it eases, so it is all but still when
+	// the last note starts.
+	const STRETCH = BEAT;
 	/** From 0 to 1, fast at first and slowing onto 1: how far a count has run up, or an arrival has come in. */
 	const runUp = (k) => 1 - (1 - k) ** 3;
 	/**
@@ -197,7 +203,7 @@
 	// reply is written, and from there the camera pulls back to the whole of it, over PULL seconds. On
 	// WHOLE the long reply moves aside, and on ARRIVES the short one arrives beside it. On UNFOLD the
 	// short one opens to the reply as the take left it, every phrase open, and on FOLD it closes again,
-	// each over TURN seconds, the three sixteenths the score's figure for it runs. On BESIDE the long
+	// each over TURN seconds, the three sixteenths to the last note of the score's figure for it. On BESIDE the long
 	// reply leaves and the film moves in on the short one, until INTRO, where the opening ends.
 	const ALONE = BEAT, WRITTEN = 6 * BEAT, WHOLE = 9 * BEAT, ARRIVES = 10 * BEAT, UNFOLD = 12 * BEAT, FOLD = 16 * BEAT, BESIDE = 18 * BEAT, INTRO = 20 * BEAT, PULL = 1.3, TURN = 0.75 * BEAT;
 	// The scale the reply is read at as it is written, and where its newest row and its top are held.
@@ -256,14 +262,14 @@
 			place(shortPanel, (unfolded > 0 ? open : short).rows, { ...at, alpha: landed(t, ARRIVES, 0.3), height: lerp(shortH, openH, unfolded) });
 			$('term-wrap').style.opacity = span(t, INTRO - 0.45, INTRO - 0.1);
 
-			// The counts show on the short reply's second bell, and the short one's runs up and down as it unfolds and folds.
+			// The counts show on the short reply's second bell. The short reply's count stays at its own words while it unfolds and folds.
 			const counts = landed(t, ARRIVES + BEAT / 2, 0.3) * (1 - span(t, BESIDE - 0.1, BESIDE + 0.25));
 			tag(dom.tags[0], longX + 8, top - COUNT_RISE, long.words, `${COPY.words} ${COPY.without}`, counts);
-			tag(dom.tags[1], shortX + 8, top - COUNT_RISE, Math.round(lerp(short.words, open.words, unfolded)), `${COPY.words} ${unfolded > 0.5 ? COPY.opened : COPY.with}`, counts);
+			tag(dom.tags[1], shortX + 8, top - COUNT_RISE, short.words, `${COPY.words} ${COPY.with}`, counts);
 
 			if (t < WRITTEN) setCaption(COPY.asked, reply.words > 0 ? COPY.writing(reply.words) : '');
 			else if (t < ARRIVES) setCaption(COPY.answered(long.words), COPY.answeredSmall);
-			else if (t >= UNFOLD && t < FOLD) setCaption(COPY.inside, COPY.insideSmall(open.words));
+			else if (t >= UNFOLD && t < FOLD) setCaption(COPY.inside, '');
 			else setCaption(COPY.same, COPY.sameSmall(short.words));
 		};
 		return { kind: 'custom', len: INTRO, draw, cues: { opening: [0], written: [ALONE, WRITTEN], arrives: [ARRIVES], unfold: [UNFOLD], fold: [FOLD], pickup: [BESIDE] } };
@@ -372,19 +378,25 @@
 		// A frame's rows at that height, kept on the frame, so a panel that shows the same frame again is not drawn again.
 		const rowsAt = (takeT) => { const frame = frameAt(takeT, take); return (frame.keyRows ??= [...cropOf(frame), ...Array(tall).fill([])].slice(0, tall)); };
 		const lettered = after(m.letters.t), opened = after(m.typed.t), relettered = after(m.letters2.t), shut = after(m.typed2.t);
+		// A phrase opening or closing from take second `from`, shown as a take scene shows a growth
+		// (evenFrame, kit.js, which reads this take), up to `until`.
+		const len = 4 * BEAT;
+		const stretching = (from, until) => {
+			const scene = { from, to: from + len, a: 0, b: len, growth: STRETCH };
+			return (k, t) => Math.min(until, evenFrame(scene, t).t);
+		};
 		const OPENS = COPY.keysSmall, SHUTS = COPY.keysShutSmall;
 		// Each scene: the take second it shows `k` of the way through, `t` seconds in (a still, the
-		// letters from their first frame to the letter typed, the phrase opening or closing in the take's
-		// own time); the keys pressed as it ends; the cue at its start, which after the first is the
+		// letters from their first frame to the letter typed, the phrase opening or closing); the keys pressed as it ends; the cue at its start, which after the first is the
 		// press that ended the scene before; and the caption's small line.
 		const parts = [
 			{ shows: () => m.letters.t - 0.2, keys: ['⌥', '↓'], cue: 'keyboard', says: OPENS },
 			{ shows: (k) => lerp(lettered, m.typed.t, k), keys: [m.typed.letter.toUpperCase()], cue: 'pressed', says: OPENS },
-			{ shows: (k, t) => Math.min(m.letters2.t - 0.2, opened + t), keys: ['⌥', '↑'], cue: 'typed', says: OPENS },
+			{ shows: stretching(opened, m.letters2.t - 0.2), keys: ['⌥', '↑'], cue: 'typed', says: OPENS },
 			{ shows: (k) => lerp(relettered, m.typed2.t, k), keys: [m.typed2.letter.toUpperCase()], cue: 'pressed', says: SHUTS },
-			{ shows: (k, t) => Math.min(m.keyed.t - 0.1, shut + t), cue: 'untyped', says: SHUTS },
+			{ shows: stretching(shut, m.keyed.t - 0.1), cue: 'untyped', says: SHUTS },
 		];
-		const len = 4 * BEAT, total = parts.length * len;
+		const total = parts.length * len;
 		return parts.map(({ shows, keys, cue, says }, i) => {
 			const start = i * len;
 			const draw = (t) => {
@@ -399,23 +411,35 @@
 		});
 	}
 
-	// --- the Claude desktop app: three pictures of one reply, cut from a recording of its window ------
-	// The reply as it arrived, with its third item opened, and with its first opened too. In the desktop
-	// app a phrase is a link, and in the recording a click on it swaps the reply for the opened one
-	// within a frame (Claude desktop 5.11492.5 with Claude Code 2.1.325, and cc-stretch's hooks as of
-	// commit 0484e8a), so the scene swaps the pictures on its clicks. The pictures by name, their size in pixels (the crop take.mjs gives),
-	// where the panel's top stands and how wide it is drawn; then each click: its beat, and its place
-	// on the picture.
-	const DESKTOP_PICTURES = ['desktop-closed', 'desktop-one', 'desktop-two'], PICTURE = [1980, 1056], PICTURE_TOP = 214, PICTURE_W = 1500;
-	const LINKED = [[4, 420, 276], [8, 500, 142]], DESK = 12 * BEAT;
+	// --- the Claude desktop app: pictures of one reply, cut from a recording of its window -----------
+	// The reply as it arrived, then each step of its third item growing open, then of its first. In the
+	// desktop app a phrase is a link, and a click on it grows the phrase open in steps, about ten a
+	// second (Claude desktop 7.37095.0 with Claude Code 2.1.331, and cc-stretch as of commit b9d5ec6).
+	// DESK_STEPS holds, for each click, the thirtieths of a second after the reply first changed at
+	// which each picture of that growth first shows in the recording, so the scene plays each growth
+	// at the pace the app drew it, from its click. Then the pictures by name, their size in pixels
+	// (the crop take.mjs gives), where the panel's top stands and how wide it is drawn; and each
+	// click: its beat, and its place on the picture.
+	const DESK_STEPS = [[0, 2, 8, 15, 18, 20, 24, 27], [0, 2, 5, 12, 14, 18, 21, 24, 27, 30, 33]];
+	const DESKTOP_PICTURES = ['desktop-closed', ...DESK_STEPS.flatMap((steps, g) => steps.map((_, i) => `desktop-${'ab'[g]}${i}`))];
+	const PICTURE = [1980, 1056], PICTURE_TOP = 214, PICTURE_W = 1500;
+	const LINKED = [[4, 520, 296], [8, 540, 162]], DESK = 12 * BEAT;
 	function desktop() {
 		const s = PICTURE_W / PICTURE[0], x = (W - PICTURE_W) / 2;
 		const clicks = LINKED.map(([beat, px, py]) => ({ at: beat * BEAT, x: x + px * s, y: PICTURE_TOP + py * s }));
 		const draw = (t) => {
 			panelsOnly('pictures');
-			const arrive = ease(span(t, 0.25, 0.7)), opened = clicks.filter((click) => t >= click.at).length;
+			const arrive = ease(span(t, 0.25, 0.7));
+			// The reply as it arrived, or the latest step of the latest click's growth.
+			let shown = 0, first = 1;
+			clicks.forEach((click, g) => {
+				// A film frame's time is a thirtieth too, less a rounding error: hence the slack.
+				const step = DESK_STEPS[g].findLastIndex((at) => t - click.at >= at / 30 - 0.001);
+				if (step >= 0) shown = first + step;
+				first += DESK_STEPS[g].length;
+			});
 			Object.assign(dom.picture.style, { width: `${PICTURE_W}px`, height: `${PICTURE[1] * s}px`, opacity: arrive, transform: `translate(${x}px, ${PICTURE_TOP + 40 * (1 - arrive)}px)` });
-			dom.pictures.forEach((img, i) => { img.style.opacity = i === opened ? 1 : 0; });
+			dom.pictures.forEach((img, i) => { img.style.opacity = i === shown ? 1 : 0; });
 			setCaption(COPY.desktop, COPY.desktopSmall);
 			pointTo(clicks, t);
 			show('fade', 1 - span(t, 0, 0.35) + span(t, DESK - 0.35, DESK));
@@ -488,13 +512,65 @@
 		return `<div style="position:absolute;left:${x}px;top:206px;transform:translate(-50%,0) scale(${t < at ? 1 : spring(t - at, 1.12, 1, 2.4, 8).toFixed(3)});display:flex;align-items:baseline;gap:18px;white-space:nowrap;opacity:${landed(t, at - BEAT, 0.12).toFixed(3)}">`
 			+ `${mark}<span style="font:400 104px/1 var(--serif);letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--ink)">${shown}</span><span style="font:400 34px/1 var(--sans);color:var(--muted)">${word}</span></div>`;
 	}
-	/** A comment as a paper slip that springs in at its beat, and on its corner its upvotes, which count up; the more it has, the longer they run. */
-	function slip(t, [text, votes], [x, y, tilt, size, beat]) {
+	// A comment's line height, and the seconds after it arrives between which it stretches open.
+	const SAID_LEADING = 1.22, SAID_OPENS = [BEAT / 2, BEAT / 2 + STRETCH];
+	/** How much of its room a line with no short form has, `p` of the way through its comment's stretch: such lines open first. */
+	const roomAt = (p) => ease(clamp(p / 0.4));
+	/** A word `p` of the way from `short` to `long`, which holds one run of letters more: they arrive one after another. */
+	function drawnOut(short, long, p) {
+		let kept = 0;
+		while (kept < short.length && short[kept] === long[kept]) kept++;
+		const end = long.length - (short.length - kept), more = [...long.slice(kept, end)];
+		return long.slice(0, kept) + more.map((letter, i) => `<span style="display:inline-block;overflow:hidden;vertical-align:bottom;max-width:${clamp(p * more.length - i).toFixed(3)}em">${letter}</span>`).join('') + long.slice(end);
+	}
+	/**
+	 * One line of a comment `p` of the way open, set in `font`: a [short, long] pair stretches as a
+	 * phrase does (stretched, kit.js), a word that only gains letters draws them out, and a line with
+	 * no short form opens from its middle, in height and in width.
+	 */
+	function saidLine([short, long], p, font) {
+		if (short === '') {
+			const room = roomAt(p), width = planOf(['', long], font, font).reduce((sum, word) => sum + word.width, 0);
+			return `<div style="display:flex;justify-content:center;height:${(SAID_LEADING * room).toFixed(3)}em;opacity:${room.toFixed(3)};overflow:hidden">`
+				+ `<span style="display:flex;justify-content:center;width:${(width * room).toFixed(2)}px;overflow:hidden;white-space:pre">${long}</span></div>`;
+		}
+		return /\s/.test(long) ? `<div class="stretching">${stretched([short, long], p, font, font)}</div>` : `<div>${drawnOut(short, long, p)}</div>`;
+	}
+	/**
+	 * How far a comment's slip stands from its place, in pixels across and down, `p` of the way through
+	 * its stretch, so that the words its short form showed stay where they are while the slip grows
+	 * around them. A slip is centred on its place and each of its lines on the slip, so without this
+	 * those words would slide as words open beside them and lines open above them.
+	 */
+	function heldBy(lines, p, font, size) {
+		const at = lines.findIndex(([short, long]) => short !== '' && /\s/.test(long));
+		if (at < 0) return [0, 0];
+		const plan = planOf(lines[at], font, font), first = plan.findIndex((word) => word.kind === 'kept');
+		const wide = (word, q) => word.width * (word.kind === 'kept' ? 1 : openAt(word, q));
+		// The kept words' left edge from the middle of their line, and that line's middle from the slip's, in lines.
+		const edge = (q) => plan.slice(0, first).reduce((sum, word) => sum + wide(word, q), 0) - plan.reduce((sum, word) => sum + wide(word, q), 0) / 2;
+		const middle = (q) => {
+			const rooms = lines.map(([short]) => (short === '' ? roomAt(q) : 1));
+			return rooms.slice(0, at).reduce((sum, room) => sum + room, 0) + 0.5 - rooms.reduce((sum, room) => sum + room, 0) / 2;
+		};
+		return [edge(1) - edge(p), (middle(1) - middle(p)) * SAID_LEADING * size];
+	}
+	/**
+	 * A comment as a paper slip that springs in at its beat, and on its corner its upvotes, which count
+	 * up; the more it has, the longer they run. One given as lines arrives as its short forms, where
+	 * those words will stay, and stretches open around them.
+	 */
+	function slip(t, [said, votes], [x, y, tilt, size, beat]) {
 		const since = t - beat * BEAT, badged = since - 0.12;
 		if (since < 0) return '';
+		const font = `400 ${size}px/${SAID_LEADING} 'Newsreader', Georgia, serif`;
+		// Stretching words are set at their measured widths, so such a slip keeps the font's own letter spacing.
+		const stretches = Array.isArray(said), p = span(since, ...SAID_OPENS);
+		const text = stretches ? said.map((line) => saidLine(line, p, font)).join('') : said;
+		const [dx, dy] = stretches ? heldBy(said, p, font, size) : [0, 0];
 		const shown = Math.round(votes * runUp(span(badged, 0, 0.25 + 0.25 * Math.log10(votes + 1))));
-		return `<div style="position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%) rotate(${tilt}deg) scale(${spring(since, 0.6, 1, 2.2, 7).toFixed(3)});opacity:${landed(since, 0, 0.08).toFixed(3)}">`
-			+ `<div style="padding:.48em .8em .52em;border-radius:.55em;background:#fffdf8;box-shadow:0 18px 44px rgba(30,20,10,.13), 0 0 0 1px rgba(30,20,10,.07);font:400 ${size}px/1.22 var(--serif);letter-spacing:-.01em;color:var(--ink);text-align:center;white-space:nowrap">${text}</div>`
+		return `<div style="position:absolute;left:${x}px;top:${y}px;transform:translate(-50%,-50%) rotate(${tilt}deg) scale(${spring(since, 0.6, 1, 2.2, 7).toFixed(3)}) translate(${dx.toFixed(2)}px,${dy.toFixed(2)}px);opacity:${landed(since, 0, 0.08).toFixed(3)}">`
+			+ `<div style="padding:.48em .8em .52em;border-radius:.55em;background:#fffdf8;box-shadow:0 18px 44px rgba(30,20,10,.13), 0 0 0 1px rgba(30,20,10,.07);font:${font};letter-spacing:${stretches ? 0 : '-.01em'};color:var(--ink);text-align:center;white-space:nowrap">${text}</div>`
 			+ `<div style="position:absolute;right:-30px;top:-24px;display:flex;align-items:center;gap:7px;padding:9px 17px 9px 12px;border-radius:999px;background:var(--orange);color:#fff;font:600 ${Math.round(size * 0.3 + 16)}px/1 var(--sans);font-variant-numeric:tabular-nums;`
 			+ `transform:rotate(${4 - tilt}deg) scale(${badged < 0 ? 0 : spring(badged, 0.4, 1, 2.6, 7).toFixed(3)})">${arrow(Math.round(size * 0.25 + 12), '#fff')}${shown}</div></div>`;
 	}
@@ -554,8 +630,9 @@
 			for (const each of Object.values(takes)) hideHeader(each);
 			const m = take.marks;
 			const shot = (len, from, to, [big, small], rest = {}) => ({ kind: 'take', len, from, to, caption: big, small, ...framing(FIRST.s), ...rest });
-			// Each growth starts at the first frame that changed after its press (changed, in kit.js).
-			const grown = (mark, len, words, rest = {}) => shot(len, changed(mark.t), changed(mark.t) + len, words, { growth: true, ...rest });
+			// Each growth starts at the first frame that changed after its press (changed, in kit.js), and
+			// lasts as long as the figure that sounds with it.
+			const grown = (mark, len, words, rest = {}) => shot(len, changed(mark.t), changed(mark.t) + len, words, { growth: STRETCH, ...rest });
 			const SAME = [COPY.same, COPY.sameSmall(shortReply(take).words)], CLICKED = [COPY.click, COPY.clickSmall], BETWEEN = [COPY.between, COPY.betweenSmall];
 			const CLOSING = [COPY.fold, ''], NEXT = [COPY.next, COPY.nextSmall];
 			// The camera moves in while a phrase opens, and holds the question's row under the caption at

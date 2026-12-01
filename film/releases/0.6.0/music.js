@@ -110,10 +110,11 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	const [liked] = named.liked, [more] = named.more, [keyboard] = named.keyboard, [desktop] = named.desktop, [styles] = named.styles;
 	const [card] = named.card, [tables] = named.tables, [also] = named.also, [end] = named.end;
 	// The clicks, keys and arrivals that play a figure of their own: the marimba's riff rests for the
-	// beat each takes, for the beat before each of the post's counts lands, and from the style
-	// toolbar's first click to the end of its bars.
+	// beat each takes, for the second beat of the desktop app's slower figure, for the beat before
+	// each of the post's counts lands, and from the style toolbar's first click to the end of its bars.
 	const figures = [...named.open, ...named.shut, ...named.label, ...named.point, ...named.asTyped, ...named.drawn, ...named.pressed, ...named.typed, ...named.untyped,
-		...named.counted, ...named.counted.map((t) => t - BEAT), ...named.said, ...named.listed, ...named.looks, ...named.linked, named.looks.at(-1) + BEAT, liked, more, card];
+		...named.counted, ...named.counted.map((t) => t - BEAT), ...named.said, ...named.listed, ...named.looks, ...named.linked, ...named.linked.map((t) => t + BEAT),
+		named.looks.at(-1) + BEAT, liked, more, card];
 	const isTaken = (t) => figures.some((from) => t > from - 0.01 && t < from + BEAT - 0.01);
 	// The marimba's riff over a bar: the beat each note falls on, and which of the chord's four it is.
 	const RIFF = [[0, 0], [1, 2], [1.5, 1], [2.5, 3], [3, 2]];
@@ -158,8 +159,8 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 		}
 		return (t) => spans.findLast(([start]) => start <= t + 0.01)[1];
 	}
-	/** A click that opens something: the chord's four notes upward, a sixteenth apart, and a bell over the last. */
-	const rise = (at, { tones }) => { tones.forEach((midi, i) => marimba(at + i * STEP, midi, 0.12 + 0.01 * i, i === 0)); bell(at + 3 * STEP, tones[3] + 12, 0.05); };
+	/** A click that opens something: the chord's four notes upward, `gap` apart (a sixteenth unless given), and a bell over the last. */
+	const rise = (at, { tones }, gap = STEP) => { tones.forEach((midi, i) => marimba(at + i * gap, midi, 0.12 + 0.01 * i, i === 0)); bell(at + 3 * gap, tones[3] + 12, 0.05); };
 	/** A click that closes something: the four notes downward. */
 	const fall = (at, { tones }) => [...tones].reverse().forEach((midi, i) => marimba(at + i * STEP, midi, 0.15 - 0.01 * i, i === 0));
 	/** What falls short: one note three times, fading. */
@@ -250,9 +251,11 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	for (const t of named.typed) rise(t, typing(t));
 	for (const t of named.untyped) fall(t, typing(t));
 
-	// In the desktop app a click on a link opens its phrase as a click in the terminal does.
+	// In the desktop app a click on a link opens its phrase as a click in the terminal does, in steps
+	// over about a second: the figure rises in eighths there, so its last note comes about as the
+	// last words do.
 	const linking = section(desktop, [Am, Bb, Csus]);
-	for (const t of named.linked) rise(t, linking(t));
+	for (const t of named.linked) rise(t, linking(t), 2 * STEP);
 
 	// The style toolbar, three bars that lead home: the riff plays until the first click, and from
 	// there the clicks are the tune, a note each.

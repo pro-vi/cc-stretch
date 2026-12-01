@@ -19,16 +19,22 @@
 // moving each recording's folder aside before the next, and keep the pair where the reply with the
 // plugin, every phrase open, says what the plain one says. Among such pairs, keep the one whose plain
 // reply is longest.
-// The film also shows three pictures of one reply in the Claude desktop app, which no script here makes:
-// out/releases/0.6.0/pictures/desktop-closed.png, desktop-one.png and desktop-two.png. As done with
-// Claude desktop 5.11492.5, which bundled Claude Code 2.1.325: in a session of the desktop app, with
-// its sidebar and side panel hidden, ask "Which four core pieces of Effect should I learn first?";
-// record the window while clicking the reply's third item and then its
-// first; and cut each of the three states from a frame of the recording in which the reply has
-// stopped changing, from under the question to the foot of the prompt box. The crop below fits that reply in a window of 1200 by 800 points,
-// recorded at twice that size with a margin of 68 pixels on each side; another reply or window
-// needs its own, and PICTURE in cut.js is the crop's size, as LINKED there is each click's place on it.
-//   ffmpeg -ss <seconds> -i <recording> -frames:v 1 -vf crop=1980:1056:280:520 desktop-closed.png
+// The film also shows pictures of one reply in the Claude desktop app, which no script here makes:
+// out/releases/0.6.0/pictures/desktop-closed.png, then desktop-a0.png and on for the steps of its
+// third item growing open, and desktop-b0.png and on for its first. As done with Claude desktop
+// 7.37095.0, whose sessions ran Claude Code 2.1.331: in a session of the desktop app, with its
+// sidebar and side panel hidden, ask "Which four core pieces of Effect should I learn first?";
+// record the window while clicking the reply's third item and then its first. Cut desktop-closed
+// from a frame before the first click. For each click, sample the recording thirty times a second
+// from the first frame in which the reply changed, and keep each picture that differs from the one
+// before it: DESK_STEPS in cut.js holds, in thirtieths of a second, when each first shows. A
+// picture caught while the app was mid-paint (letters of two states at once) is left out. Each
+// picture runs from under the question to the foot of the prompt box. The crop below fits that
+// reply in a window of 1244 by 844 points, recorded at twice that size with a margin of 68 pixels
+// on each side; another reply or window needs its own, and PICTURE in cut.js is the crop's size,
+// as LINKED there is each click's place on it.
+//   ffmpeg -ss <seconds> -i <recording> -frames:v 1 -vf crop=1980:1056:320:540 desktop-closed.png
+//   ffmpeg -ss <first change> -t 1.4 -i <recording> -vf fps=30,crop=1980:1056:320:540 step-%02d.png
 import { ALT_DOWN, ALT_UP, REPO, sleep, startTake } from '../../recorder.mjs';
 
 const OUT = `${REPO}/film/out/releases/0.6.0`;
