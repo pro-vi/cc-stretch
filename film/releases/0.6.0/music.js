@@ -1,28 +1,23 @@
 // The 0.6.0 film's score, written for it: in F major, at the beat the cut is laid out on, which it
-// reads from window.CUT.beat. A marimba, a bass, a kick, a snap, a shaker and a pad, built here, play
-// with the bells, room and Clawd's sounds of instruments.js. No click or key in the film has a sound
-// of its own: each lands on a beat and is a marimba note of the score. A click or a typed letter
-// that opens a phrase plays its bar's chord upward under a bell, one that closes a phrase plays it
-// downward, alt+↓ and alt+↑ are two notes at once, and the eight clicks on the style toolbar are the
-// tune of their bars, a note to a click, which leads to the next card's chord. "Before" on that card
-// and release 0.5.6's table get one note three times, fading; "Now" and release 0.6.0's table get the
-// rising chord, and on the bar after its click each table gets a verdict in the chiptune voice of
-// Clawd's chirp, two falling notes or two rising. The opening climbs in sixteenths while the long
-// reply is written and stops on a low fifth as the camera pulls back; the short reply unfolds on a
-// rising chord and folds on a falling one. Each of the launch post's two counts climbs four
-// sixteenths to the note it lands on, each of its comments arrives on a note, and the list's three
-// lines get a note each. The end card holds the home chord under a bell for each word the tagline
-// gains, the boing as Clawd is let go, and its chirp.
-// The groove comes in four levels (groove, below), and the film rises through them twice. The
-// refresher starts at level 2 and reaches level 3 at its second click; "You liked it" is the first
-// peak, at level 4; "And you asked for more" is a bar's breath at level 1. The keyboard starts again
-// at level 2 and reaches level 3 as its phrase opens, the desktop app and the style toolbar keep
-// that, the card on this release's change drops to level 1, the tables are the second peak, at level
-// 4, and the list winds down at level 1 to the end card's held chord. The film's loudness follows the
-// same two rises (LEVELS, below).
+// reads from window.CUT.beat. A marimba, a bass, a kick, a snap, a shaker and a pad, built here,
+// play with the bells, room and Clawd's sounds of instruments.js. No click or key in the film has a
+// sound of its own: each lands on a beat and is a marimba note of the score. A click or a typed
+// letter that opens a phrase plays its bar's chord upward under a bell, one that closes a phrase
+// plays it downward, alt+↓ and alt+↑ are two notes at once, and the eight clicks on the style
+// toolbar are the tune of their bars, a note to a click.
+// The sound changes with each part of the film's argument. The label-only reply has no chord under
+// it that rests: the bass and the marimba tick on the chord that wants the home one, and the
+// pointer's stop on each label is a higher note of it, struck hard. The 1967 page is held chords on
+// the pad and bass, with a bell for each word Nelson's sentence gains. The labels come back over a
+// held chord, and the groove enters as the reply takes their place: at level 1 there, level 2
+// through the two clicks, level 3 under the keyboard and level 4, the film's loudest, under the
+// style toolbar's tune. The desktop app drops to level 2 on the chord a fourth up, the card that
+// says the idea is two held chords with no groove, and the end card holds the home chord under a
+// note as the release's number lands, a bell for each word the tagline gains, the boing as Clawd
+// is let go, and its chirp. The film's loudness follows the same rise and fall (LEVELS, below).
 // window.renderMusic({ total, boings, named }) resolves a 16-bit stereo WAV as base64; named holds the
 // cues the cut's scenes carry, in the film's seconds.
-window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, ({ ctx, out, bus, hz, noise, bell, boing, chirp, square }) => {
+window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, ({ ctx, out, bus, hz, noise, bell, boing, chirp }) => {
 	const BEAT = window.CUT.beat, BAR = 4 * BEAT, STEP = BEAT / 4;
 	const wood = bus(0.8, 0.3), low = bus(1, 0), kit = bus(0.8, 0.12), air = bus(0.7, 0.6);
 
@@ -107,15 +102,13 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	const C7 = { pad: [55, 58, 60, 64], root: 48, tones: [72, 76, 79, 82] };
 
 	// --- the groove ----------------------------------------------------------------------------------
-	const [first] = named.first, [opening] = named.opening, [writes, written] = named.written, [arrives] = named.arrives, [unfold] = named.unfold, [fold] = named.fold, [pickup] = named.pickup, [reply] = named.reply;
-	const [liked] = named.liked, [more] = named.more, [keyboard] = named.keyboard, [desktop] = named.desktop, [styles] = named.styles;
-	const [card] = named.card, [tables] = named.tables, [also] = named.also, [end] = named.end;
+	const [labels] = named.labels, [paper] = named.paper, [says] = named.says, [points] = named.points, [turned] = named.turned, [reply] = named.reply;
+	const [keyboard] = named.keyboard, [styles] = named.styles, [desktop] = named.desktop, [idea] = named.idea, [depth] = named.depth, [end] = named.end;
 	// The clicks, keys and arrivals that play a figure of their own: the marimba's riff rests for the
-	// beat each takes, for the second beat of the desktop app's slower figure, for the beat before
-	// each of the post's counts lands, and from the style toolbar's first click to the end of its bars.
-	const figures = [...named.open, ...named.shut, ...named.label, ...named.point, ...named.asTyped, ...named.drawn, ...named.wrong, ...named.right, ...named.pressed, ...named.typed, ...named.untyped,
-		...named.counted, ...named.counted.map((t) => t - BEAT), ...named.said, ...named.listed, ...named.looks, ...named.linked, ...named.linked.map((t) => t + BEAT),
-		named.looks.at(-1) + BEAT, liked, more, card];
+	// beat each takes, for the second beat of the desktop app's slower figure, and from the style
+	// toolbar's first click to the end of its bars.
+	const figures = [...named.open, ...named.shut, ...named.pressed, ...named.typed, ...named.untyped,
+		...named.looks, ...named.linked, ...named.linked.map((t) => t + BEAT), named.looks.at(-1) + BEAT, turned];
 	const isTaken = (t) => figures.some((from) => t > from - 0.01 && t < from + BEAT - 0.01);
 	// The marimba's riff over a bar: the beat each note falls on, and which of the chord's four it is.
 	const RIFF = [[0, 0], [1, 2], [1.5, 1], [2.5, 3], [3, 2]];
@@ -164,8 +157,6 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	const rise = (at, { tones }, gap = STEP) => { tones.forEach((midi, i) => marimba(at + i * gap, midi, 0.12 + 0.01 * i, i === 0)); bell(at + 3 * gap, tones[3] + 12, 0.05); };
 	/** A click that closes something: the four notes downward. */
 	const fall = (at, { tones }) => [...tones].reverse().forEach((midi, i) => marimba(at + i * STEP, midi, 0.15 - 0.01 * i, i === 0));
-	/** What falls short: one note three times, fading. */
-	const flat = (at, { tones }) => [0.14, 0.09, 0.055].forEach((vel, i) => marimba(at + i * STEP, tones[1], vel, i === 0));
 	/** A chord held from `at` until `until`: the pad, and the bass on the chord's root, or on `low`, let go a tenth of a second early. */
 	const held = (at, until, chord, padVel, bassVel, low = chord.root) => { pad(at, until - at, chord.pad, padVel); bass(at, low, until - at - 0.1, bassVel); };
 	/** A card's arrival: its chord struck from the bottom up, with a bell at the top. */
@@ -175,12 +166,10 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 	}
 
 	// --- the film ------------------------------------------------------------------------------------
-	// How loud each part is, in decibels against "You liked it", the first peak: set after the
+	// How loud each part is, in decibels against the style toolbar, the loudest: set after the
 	// compressor, so the differences hold, and reached over the third of a second before the part
-	// begins. The film starts at START, which the first card, the opening and the refresher's first
-	// three bars keep; the opening swells by its own notes.
-	const START = -2.5, LEVELS = [[reply + 3 * BAR, -1.5], [liked, 0], [more, -3], [keyboard, -2.5], [keyboard + 2 * BAR, -1.5], [desktop, -1], [styles, -0.5],
-		[card, -3], [tables, 0.5], [also, -2], [end, -1]];
+	// begins. The film starts at START, which the label-only reply keeps.
+	const START = -3, LEVELS = [[paper, -2.5], [turned, -2], [reply, -1.5], [keyboard, -1], [styles, 0], [desktop, -1.5], [idea, -3], [end, -1]];
 	const full = out.gain.value, gainAt = (decibels) => full * 10 ** (decibels / 20);
 	out.gain.setValueAtTime(gainAt(START), 0);
 	LEVELS.reduce((from, [at, decibels]) => {
@@ -189,111 +178,76 @@ window.renderMusic = ({ total, boings = [], named }) => window.playFilm(total, (
 		return gainAt(decibels);
 	}, gainAt(START));
 
-	// "First, a refresher": the home chord, struck once.
-	pad(first, opening - first, F.pad, 0.03);
-	strum(first + BEAT, F, 0.8);
-
-	// The opening: sixteenths that climb and swell while the long reply is written, an octave higher for
-	// the last eight, and stop on a low fifth as the camera pulls back to all of it.
-	pad(opening, written - opening, Dm.pad, 0.028);
-	const RUN = [62, 65, 69, 72, 74, 72, 69, 65], run = Math.round((written - writes) / STEP);
-	for (let i = 0; i < run; i++) {
-		marimba(writes + i * STEP, RUN[i % 8] + (i >= run - 8 ? 12 : 0), 0.05 + 0.0045 * i);
-		if (i % 2 === 0) shake(writes + i * STEP, 0.012 + 0.001 * i);
+	// The label-only reply, two bars that rest nowhere: the bass on the key's fifth on every beat, the
+	// marimba ticking two notes of the chord that wants the home one in eighths under the shaker, and
+	// for each label the pointer stops on, a higher note of that chord struck hard.
+	for (let beat = 0; labels + beat * BEAT < paper - 0.01; beat++) bass(labels + beat * BEAT, C7.root, 0.5 * BEAT, 0.04);
+	for (let eighth = 0; labels + (eighth * BEAT) / 2 < paper - 0.01; eighth++) {
+		shake(labels + (eighth * BEAT) / 2, eighth % 2 ? 0.03 : 0.016);
+		marimba(labels + (eighth * BEAT) / 2, C7.tones[eighth % 2], 0.05);
 	}
-	held(written, arrives, Csus, 0.042, 0.07, 36);
-	marimba(written, 48, 0.15, true);
-	marimba(written, 55, 0.12);
-	marimba(written + 2 * BEAT, 60, 0.07);
-	// The short reply beside it: two bells and a note. It unfolds on a rising chord, which two notes
-	// carry on up, and folds on a falling one. Then four up a chord that wants the home one, into the
-	// groove.
-	held(arrives, unfold, Bb, 0.038, 0.05);
-	bell(arrives, 81, 0.055);
-	bell(arrives + BEAT / 2, 86, 0.05);
-	marimba(arrives + BEAT, 70, 0.075);
-	held(unfold, fold, Gm, 0.038, 0.05);
-	rise(unfold, Gm);
-	[79, 82].forEach((midi, i) => marimba(unfold + (2 + i) * BEAT, midi, 0.07));
-	held(fold, pickup, Csus, 0.036, 0.05);
-	fall(fold, Csus);
-	held(pickup, reply, C7, 0.036, 0.05);
-	C7.tones.forEach((midi, i) => { marimba(pickup + (i * BEAT) / 2, midi, 0.09 + 0.02 * i); shake(pickup + (i * BEAT) / 2, 0.03); });
-	snap(pickup + BEAT);
+	named.hovers.forEach((t, i) => marimba(t, [79, 82, 79, 84][i % 4], 0.13, true));
 
-	// The reply and its three clicks, eight bars: level 2 until the second click, at the fourth bar,
-	// brings level 3.
-	const verse = section(reply, [F, Am, Bb, C, Dm, Am, Bb, Csus], [2, 2, 2, 3, 3, 3, 3, 3]);
+	// The 1967 page, three bars of held chords on the pad and bass (F, Dm, Bb, C): the home chord
+	// struck as the page arrives, a bell as its line lands, and a bell up the scale for each word the
+	// sentence gains.
+	const SCALE = [72, 74, 77, 79, 81, 84, 86, 89];
+	held(paper, paper + BAR, F, 0.04, 0.05);
+	held(paper + BAR, paper + 2 * BAR, Dm, 0.04, 0.05);
+	held(paper + 2 * BAR, paper + 2 * BAR + 2 * BEAT, Bb, 0.04, 0.05);
+	held(paper + 2 * BAR + 2 * BEAT, points, C, 0.04, 0.05);
+	strum(paper, F, 0.8);
+	bell(says, 81, 0.05);
+	[...named.grows].sort((a, b) => a - b).forEach((t, i) => bell(t, SCALE[i % SCALE.length], 0.05));
+
+	// The labels again, held for two beats on the chord that wants the home one; then the reply takes
+	// their place on the home chord, struck, and the groove enters under it at level 1.
+	held(points, turned, Csus, 0.036, 0.05);
+	section(turned, [[F, 2], Am], 1);
+	strum(turned, F);
+
+	// The reply and its two clicks, three bars at level 2: the click that opens a phrase rises, the
+	// click that closes it falls.
+	const verse = section(reply, [Bb, C, Dm], 2);
 	for (const t of named.open) rise(t, verse(t));
 	for (const t of named.shut) fall(t, verse(t));
 
-	// "You liked it", five bars from the home chord at level 4. Each of the post's
-	// counts runs up through the beat before it lands (the cut's count does the same): four sixteenths
-	// that climb to its note. Each comment arrives on a note of its bar's chord, the second from the
-	// bottom on a beat and the top one on a half beat, as an answer to the note before; a bell rings
-	// over the first. Then "And you asked for more", a bar's breath at level 1 on the chord that turns
-	// away from home.
-	const crowd = section(liked, [F, C, Dm, Bb, [Csus, 2], [C, 2]], 4);
-	strum(liked, F);
-	const CLIMBS = [[60, 62, 65, 67, 72], [65, 67, 69, 72, 77]];
-	named.counted.forEach((t, i) => CLIMBS[i].forEach((midi, step) => marimba(t - BEAT + step * STEP, midi, step < 4 ? 0.05 + 0.014 * step : 0.15, step === 4)));
-	const onBeat = (t) => Math.abs((t - liked) / BEAT - Math.round((t - liked) / BEAT)) < 0.01;
-	for (const t of named.said) marimba(t, crowd(t).tones[onBeat(t) ? 1 : 3], 0.14, true);
-	bell(named.said[0], crowd(named.said[0]).tones[3] + 12, 0.05);
-	section(more, [Dm], 1);
-	strum(more, Dm);
-
-	// The keyboard, five bars, and the desktop app, three, on the refresher's eight chords: level 2
-	// again until the phrase opens, at the third bar. alt+↓ and alt+↑ are two notes at once, the
-	// letter typed after the first opens its phrase as a click does, and the one after the second
-	// closes it.
-	const typing = section(keyboard, [F, Am, Bb, C, Dm], [2, 2, 3, 3, 3]);
+	// The keyboard, four bars at level 3. alt+↓ and alt+↑ are two notes of the bar's chord at once, a
+	// typed letter rises as the click that opens a phrase does, and the one that closes it falls.
+	const typing = section(keyboard, [F, Am, Bb, C], 3);
 	for (const t of named.pressed) { marimba(t, typing(t).tones[1], 0.14, true); marimba(t, typing(t).tones[3], 0.12); }
 	for (const t of named.typed) rise(t, typing(t));
 	for (const t of named.untyped) fall(t, typing(t));
 
-	// In the desktop app a click on a link opens its phrase as a click in the terminal does, in steps
-	// over about a second: the figure rises in eighths there, so its last note comes about as the
-	// last words do.
-	const linking = section(desktop, [Am, Bb, Csus]);
-	for (const t of named.linked) rise(t, linking(t), 2 * STEP);
-
-	// The style toolbar, three bars that lead home: the riff plays until the first click, and from
-	// there the clicks are the tune, a note each.
+	// The style toolbar, three bars at level 4 that lead away from home: the riff plays until the
+	// first click, and from there the clicks are the tune, a note each.
 	const TUNE = [74, 77, 79, 82, 81, 79, 77, 76];
-	section(styles, [Dm, Gm, [Csus, 2], [C, 2]]);
+	section(styles, [Dm, Gm, [Csus, 2], [C, 2]], 4);
 	named.looks.forEach((t, i) => marimba(t, TUNE[i], 0.17, true));
 
-	// The card on this release's first change, on the home chord the tune led to, at level 1; "Before"
-	// is flat and "Now" rising.
-	const bridge = section(card, [F, Dm, [Gm, 2], [Csus, 2]], 1);
-	strum(card, F);
-	for (const t of named.label) flat(t, bridge(t));
-	for (const t of named.point) rise(t, bridge(t));
+	// The desktop app, three bars at level 2 from the chord a fourth up, where the tune did not lead:
+	// each click rises at half the pace of a click in the terminal.
+	const linking = section(desktop, [Bb, F, [Gm, 2], [Csus, 2]], 2);
+	for (const t of named.linked) rise(t, linking(t), 2 * STEP);
 
-	// The tables, three bars at level 4: release 0.5.6's click flat, release 0.6.0's rising. On the
-	// bar after each, its verdict in the chiptune voice of Clawd's chirp: for the cross two notes, low
-	// for that voice, that fall a tritone onto the chord's root; for the tick the chirp's interval, a
-	// rising fifth, from the root.
-	const chorus = section(tables, [F, Am, [Bb, 2], [C, 2]], 4);
-	for (const t of named.asTyped) flat(t, chorus(t));
-	for (const t of named.drawn) rise(t, chorus(t));
-	for (const t of named.wrong) { const { root } = chorus(t); square(t, root + 18, 0.09, 0.045); square(t + 0.11, root + 12, 0.24, 0.045); }
-	for (const t of named.right) { const { root } = chorus(t); square(t, root + 24, 0.08, 0.04); square(t + 0.12, root + 31, 0.14, 0.04); }
+	// The card that says the idea, two bars with no groove: two held chords, the first struck, and a
+	// note under a bell as its second line lands.
+	held(idea, idea + BAR, Bb, 0.04, 0.05);
+	held(idea + BAR, end, Csus, 0.04, 0.05);
+	strum(idea, Bb, 0.8);
+	marimba(depth, 77, 0.1);
+	bell(depth, 84, 0.05);
 
-	// More of what changed, two bars at level 1: a note up the chord for each line, for up to five.
-	section(also, [Dm, [Csus, 2], [C, 2]], 1);
-	named.listed.forEach((t, i) => marimba(t, [69, 74, 77, 81, 86][i], 0.13, true));
-
-	// The end card: the home chord held under its bass and a kick, the click on the tagline, a bell up
-	// the scale for each word the tagline gains, which the cut has half open on eighth notes, Clawd's
-	// boing and chirp, and the home note once more.
+	// The end card: the home chord held under its bass and a kick, the home note under a bell as the
+	// release's number lands, the click on the tagline a third above it, a bell up the scale for each
+	// word the tagline gains, which the cut has half open on eighth notes, Clawd's boing and chirp, and
+	// the home note once more.
 	pad(end, total - end, F.pad, 0.036);
 	bass(end, F.root, 3 * BEAT, 0.055);
 	kick(end, 0.1);
 	strum(end, F, 0.9);
+	for (const t of named.version) { marimba(t, 77, 0.14, true); bell(t, 84, 0.045); }
 	for (const t of named.tagline) marimba(t, 81, 0.15, true);
-	const SCALE = [72, 74, 77, 79, 81, 84, 86, 89];
 	[...named.pops].sort((a, b) => a - b).forEach((t, i) => bell(t, SCALE[i % SCALE.length], 0.055));
 	for (const t of boings) boing(t);
 	for (const t of named.chirp) chirp(t);

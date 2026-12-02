@@ -30,10 +30,9 @@
 <script>
 // A release film: cards, and scenes cut from its recorded take, each with its caption, the pointer
 // travelling to each click and keycaps for each key pressed. The release's cut.js sets window.CUT,
-// whose scenes(take, takes) lists the scenes; compose.mjs injects the cut, then window.TAKE
-// ({ frames, marks }) and window.TAKES, every take by name with the main one as `main`: a cut that
-// sets CUT.takes = ['table'] also gets the take in out/…/take-table, and one that sets CUT.pictures =
-// ['desktop-closed'] gets window.PICTURES, the URL of out/…/pictures/desktop-closed.png by that name.
+// whose scenes(take) lists the scenes; compose.mjs injects the cut, then window.TAKE
+// ({ frames, marks }), and for a cut that sets CUT.pictures = ['desktop-closed'], window.PICTURES,
+// the URL of out/…/pictures/desktop-closed.png by that name.
 // Everything on screen is a function of the film's time.
 //
 // A card scene is { kind: 'card', len, html, cls?, clawd?, clicks?, boings?, thuds? }: its html is a
@@ -56,7 +55,7 @@ function build() {
 	const size = window.TAKE.marks.size;
 	if (size) setTermSize(size.cols, size.rows);
 	let at = 0;
-	SCENES = window.CUT.scenes(window.TAKE, window.TAKES).map((scene) => {
+	SCENES = window.CUT.scenes(window.TAKE).map((scene) => {
 		const placed = { ...scene, a: at, b: at + scene.len };
 		at += scene.len;
 		return placed;
