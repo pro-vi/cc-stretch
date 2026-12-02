@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.6.0 — 2026-12-01
+
+- Far fewer short forms are only a label: a short form the reader has to open to learn anything,
+  such as a sentence that only announces a series ("Here is the plan.") or a count of its parts
+  ("three fixes") ([#4](https://github.com/pro-vi/cc-stretch/issues/4)). The guide gains two lines
+  for this: a short form that stands for a plan or a series names each part, and Claude writes a
+  long form by copying its short form and adding words. They were tried on my own sessions first,
+  half of them, picked by session id, carrying the new lines (Claude Code 2.1.322 to 2.1.332).
+  With a model judging each link in view, 3% were labels under the new guide (63 of 2,275) against
+  11% under the old one (196 of 1,761) for Opus 5.5, and 1% against 11% for Fable 5.2. Two costs
+  showed in the same sessions. Where a short form names the parts of a series, the long form more
+  often puts the thing itself in place of the word that summed it up, and that word leaves the
+  screen as the stretch opens. And Fable 5.2's short reading got longer: with every stretch closed
+  a reply showed 34% of its words, against 15% (Opus 5.5: 49%, against 56%). `docs/BACKLOG.md` has
+  the table under `label-short-forms`.
+- A stretch's opening starts from exactly what the closed stretch showed, and ends as the open one
+  is drawn. Before, the first frame drew the long form's own copies of the short form's words,
+  such as "fails," for "fails", a file's path for its name or a link for its label, so the text
+  after the stretch jumped by a character or a line as the click landed, and back as it closed.
+- A markdown link in a long form arrives whole as the stretch grows, never as half of its markup
+  ("Read [the now,"). A word of the short form that the long form holds as the last word of a
+  link's label, or as the file's name at the end of a path, stays in place while the rest grows
+  around it; before, it left the screen for the first frames.
+- A table in a paragraph that holds a stretch is drawn as a table, as Claude Code draws one in a
+  paragraph without a stretch (checked with 2.1.332): in a frame, its columns lined up; with its
+  cells wrapped where the frame would be wider than the terminal; and row by row, each cell after
+  its column's header, where a cell would wrap onto more than four lines. That covers a table
+  inside a stretch's long form and a table whose cells hold stretches: a stretch in a cell opens
+  in its cell, and the column widens. Before, such a table was written as typed, pipes and dashes
+  included, and a row wider than the terminal was cut
+  ([#26](https://github.com/pro-vi/cc-stretch/issues/26)). The `«` of a long form that ends in a
+  table now stands on a row of its own under it.
+- In the Claude desktop app a clicked stretch grows open, and `«` shrinks it shut, as in the
+  terminal; before, both happened in one step. It moves in steps, ten a second, because the app
+  redraws a plugin's reply no faster (checked with Claude Code 2.1.331 in Claude desktop
+  7.37095.0). A long form of several lines still opens and closes at once there.
+- A new setting, `trialGuide`, is for comparing two guides on your own sessions: it names a text
+  file, and half of your sessions, picked by their id, carry that text in place of the plugin's
+  guide, each from its first request to its last. `bench/live.ts` then counts, from the sessions'
+  transcripts, how often each guide's replies break a rule, by model; `bench/README.md` says how
+  under "Adopting a guide". Unset, nothing changes.
+- A short film of what is new is attached to this release: phrases that say their point, with the
+  trial's numbers; the Claude desktop app growing a phrase open; a table in a stretch as 0.5.6 wrote
+  it and as it is drawn now; and the smaller changes as a list. Its scenes come from the film as it
+  stood at commit `96be924`. `film/releases/0.6.0` now records, cuts and scores a second film, a
+  minute on the idea behind the main change: the answer before you click.
+
 ## 0.5.6 — 2026-11-10
 
 - On a machine with managed settings, or on a Team or Enterprise account, cc-stretch now says why

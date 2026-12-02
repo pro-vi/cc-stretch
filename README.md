@@ -1,11 +1,12 @@
 # cc-stretch
 
-**Claude writes a lot. Now you can read a little.**
+**Short replies that stretch.**
 
 ![A reply in Claude Code growing in place as phrases are clicked](docs/stretch.gif)
 
-Replies arrive short. Click a linked phrase and it grows right where it stands. Click `«` and it
-shrinks back. Claude is told which parts you opened, so it doesn't assume you read the rest.
+cc-stretch is a plugin for Claude Code. Claude writes a lot; with it you can read a little. Replies
+arrive short. Click a linked phrase and it grows right where it stands. Click `«` and it shrinks
+back. Claude is told which parts you opened, so it doesn't assume you read the rest.
 
 ## Install
 
@@ -142,7 +143,8 @@ never lose your place.
 - Built on Claude Code's function-hook plugin API, which is early access and changes between
   releases. Checked in the terminal on macOS with Claude Code 2.1.300 to 2.1.302 and 2.1.306, and
   with 2.1.292 to 2.1.294 in cc-stretch 0.1.0; in the Claude desktop app with 2.1.295 in cc-stretch
-  0.2.0. Claude Code before 2.1.300, which the desktop app can still bundle, refused cc-stretch 0.4.0
+  0.2.0, and with 2.1.331 in 0.6.0, where a click grew a phrase open and `«` shrank it shut. Claude
+  Code before 2.1.300, which the desktop app can still bundle, refused cc-stretch 0.4.0
   to 0.5.2 whole ([#17](https://github.com/pro-vi/cc-stretch/issues/17)); 0.5.3 loads in 2.1.293 and
   2.1.295 again, but its clicks in the desktop app there are unchecked. On Linux, a reader reports
   clicks working with 2.1.302 in a terminal pane of the Orca app
