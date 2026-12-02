@@ -7,12 +7,12 @@ Checkbox marks a ticket consumed (plan written, or direct commit landed).
 
 - [ ] **plugin-folder** — an install copies the plugin, not the repo's dev tools · verdict: direct
 - [ ] **renderers-use-drawn-as** — every renderer draws a stretch the way `drawnAs` says · verdict: direct
-- [ ] **keyboard-item-words** — the list rule finds the reply item by the words a reply uses for it · verdict: direct
-- [ ] **judge-controls** — a grading run whose judge misgrades a known answer is refused · verdict: direct
+- [x] **keyboard-item-words** — the list rule finds the reply item by the words a reply uses for it · verdict: direct
+- [x] **judge-controls** — a grading run whose judge misgrades a known answer is refused · verdict: direct
 - [ ] **bench-one-copy** — each prompt, flag list and scoring rule in the bench exists once · verdict: defer · promote when: the README's numbers are next rerun
 - [ ] **letters-with-ime** — letters work with an input method on, or the README says to switch it off · verdict: pending · needs: a live session with a Chinese or Japanese input method
 - [ ] **bench-outside-git** — the bench runs from a source archive · verdict: defer · signal: `Command failed: git rev-parse HEAD` · promote when: someone runs the bench from an archive
-- [ ] **replay-counts-recomputed** — published replay counts follow the current measurement · verdict: defer · signal: none · promote when: a change to what the skim counts
+- [x] **replay-counts-recomputed** — published replay counts follow the current measurement · verdict: defer · signal: none · promote when: a change to what the skim counts
 - [ ] **nested-key-separator** — no two stretches in a reply share a key · verdict: defer · signal: none · promote when: a stretch opens a different one, or opens in its holder's colour
 - [ ] **old-replies-live** — on Claude Code 2.1.300, a reply from before a style save keeps its stretches · verdict: pending · needs: a live session on Claude Code 2.1.299 or 2.1.300
 - [ ] **theme-read** — under `auto` or a custom theme, the tinted highlight follows the screen and a stretch opened earlier fades · verdict: defer · signal: none · promote when: Claude Code gives a plugin the theme the screen shows, or a reader under `auto` on a light screen reports dark highlights
@@ -20,8 +20,8 @@ Checkbox marks a ticket consumed (plan written, or direct commit landed).
 - [ ] **tinted-neighbours** — stretches side by side on screen differ in tinted colour · verdict: pending · needs: a design call on whether neighbours on screen must differ
 - [ ] **open-colour-gap** — opened words are in their colour from their first frame · verdict: defer · signal: none · promote when: the gap shows in a recorded take
 - [ ] **wrap-across-styles** — a style change inside a word is never a place to break a row · verdict: direct · signal: a row that starts with `.` after a link, or a pressed word that moves a row on the first frame of opening · promote when: now; it breaks the promise that words on screen stay where they are
-- [ ] **refusal-as-answer** — a call the safety filter stopped counts as a failed call, never as an answer · verdict: direct · signal: an `ok` row whose text says it was "stopped by a safety classifier"
-- [ ] **refusal-stop-says-so** — a run stopped by safety-filter refusals says that, and is not resumed on the same account unseen · verdict: direct · signal: `safeguards flagged this message` in a run's log
+- [x] **refusal-as-answer** — a call the safety filter stopped counts as a failed call, never as an answer · verdict: direct · signal: an `ok` row whose text says it was "stopped by a safety classifier"
+- [x] **refusal-stop-says-so** — a run stopped by safety-filter refusals says that, and is not resumed on the same account unseen · verdict: direct · signal: `safeguards flagged this message` in a run's log
 - [ ] **lead-in-bold-sentence** — a bold sentence ends the words before a lone period, as a plain one does · verdict: direct
 - [ ] **nested-note-names** — the note names a lone period inside an opened long form by its words, not "." · verdict: direct
 - [ ] **dead-letter** — a stretch with nothing on screen to press takes no keyboard letter · verdict: direct
@@ -29,11 +29,11 @@ Checkbox marks a ticket consumed (plan written, or direct commit landed).
 - [ ] **posts-hold-opens** — the note names every stretch the reader opened, however close together two presses land · verdict: pending · needs: how far apart a click's press and release reach the terminal, a trackpad tap included
 - [ ] **desktop-lead-in** — in the desktop app, the words before a lone period open its stretch too · verdict: pending · needs: a look at the desktop app: what a drag or double-click that starts on link text does, and what `[](…)` draws
 - [ ] **nested-lead-in** — a lone period inside an opened long form has words to click · verdict: defer · signal: none · promote when: a reader reports a one-cell period in an opened detail
-- [ ] **reading-note-test** — a bench task shows whether Claude says again what the reader left closed, once the note tells it · verdict: defer · signal: none · promote when: a guide change touches the reading-note paragraph, or the note's wording changes
+- [x] **reading-note-test** — a bench task shows whether Claude says again what the reader left closed, once the note tells it · verdict: defer · signal: none · promote when: a guide change touches the reading-note paragraph, or the note's wording changes
 - [ ] **fresh-held-out** — a variant's guard run is on tasks no guide variant was shaped on · verdict: defer · signal: none · promote when: a variant is about to go to a live trial on task results read while shaping it
 - [ ] **unreported-outcomes** — a long form never states an outcome its evidence does not give · verdict: direct
 - [ ] **post-pass-stretcher** — a hook turns Claude's finished plain reply into stretchtext · verdict: pending · needs: a live check that a `turn.step` rewrite is shown and recorded
-- [ ] **opened-from-doc** — `openedFrom`'s comment in `bench/measure.ts` describes the note as 0.5.2 writes it · verdict: defer · promote when: the next change to `bench/measure.ts`
+- [x] **opened-from-doc** — `openedFrom`'s comment in `bench/measure.ts` describes the note as 0.5.2 writes it · verdict: defer · promote when: the next change to `bench/measure.ts`
 - [ ] **label-short-forms** — a short form over several sections states their gist, not their topic · verdict: defer · signal: none · promote when: a change with a mechanism none of the six tried shares
 - [ ] **closing-gist-kept** — the closing stretch's short form is in the block it opens · verdict: pending · needs: what the reader sees when such a stretch opens, and a live trial of a guide with the reworded closing bullet
 - [ ] **desktop-first-request** — the guide reaches the desktop app's first request · verdict: pending · needs: whether the desktop app's `ui_attach` arrives before its first request

@@ -1,8 +1,9 @@
 # Benchmark
 
 What the claim in the main README rests on. The current numbers are in
-[`results.md`](results.md), and every one of them can be recomputed from
-[`results.csv`](results.csv): one row per reply, counts only, no reply text.
+[`results.md`](results.md), every one of them can be recomputed from
+[`results.csv`](results.csv) (one row per reply, counts only, no reply text), and the full audit
+and trade-off analysis is in [`REPORT.md`](REPORT.md).
 
 Three measures, each taken with the plugin's own parser (`measure.ts`):
 
@@ -13,35 +14,42 @@ Three measures, each taken with the plugin's own parser (`measure.ts`):
 ## What it runs
 
 **Replay** (`replay.ts`). I took real replies from four of my greenfield projects, up to 20 per
-project sampled with a fixed seed, and had Claude (Opus 5.5) rewrite each one under the plugin's
-guide, keeping every fact and adding nothing. Each rewrite is checked to keep the original's
-content words with every stretch open. Replies under 40 words need no stretches by the guide's own
-rule and are counted as written. Across 69 replies the skim was 17% of the original's words (12% to
-21% per project). With every stretch open, the rewrites kept 99% of the original's content words on
-average (never below 96%), and ran 6% longer: a long form repeats its short form's words so it reads
-in place.
+project sampled with a fixed seed (`--slots <file>` replays the exact same turns across guides),
+and had Claude (Opus 5.5) rewrite each one under the plugin's 0.6.0 guide, keeping every fact and
+adding nothing. Each rewrite is checked to keep the original's content words, numbers and short
+negations with every stretch open. Replies under 40 words need no stretches by the guide's own rule
+and are counted as written. Across 69 replies in 18 sessions the skim was 28% of the original's
+words (95% session interval 23%–33%; 19% to 36% per project; 17% on the same 69 replies under the
+0.1.0 guide). With every stretch open, the 68 rewrites kept 99% of the original's content words on
+average (never below 95%), and ran 3% longer: where a rewrite coins a new short-form summary
+sentence (such as a one-line gist over a closing status block) and obeys the rule that the long
+form keeps every short-form word, that summary line stays inside the long form too. (Repeating
+words already in the original inside `{{short|long}}` adds raw output tokens, not rendered `full`
+words.)
 
 **Coverage** (`coverage.ts`). Fewer words only matters if the skim still says the important things.
-For 20 of the replayed replies, a blind reader saw only one version and wrote down every decision,
-action and result it was told about. A grader listed the original's must-know points and checked
-both readers against the same list. The reader of the original is the control: it shows how strict
-the grader is. The skim carried 68% of the top three points and 45% of all of them, against 99% for
-the original. The rest is one click away, which is the deal. That missing third is the next thing to
-fix. The likely place is the guide, which keeps decisions and actions out of stretches and says
-nothing about results.
+For 20 of the replayed replies, a point extractor saw the original reply and its user prompt
+(without seeing any rewrite) and listed at most eight must-know points, most important first
+(`--points-out` and `--points-in` freeze that list across guides). Two blind readers each saw only
+one version (`skim` or `original`) and wrote down every main answer, decision, action and result.
+An independent checker graded each reader's notes separately against the frozen list without seeing
+the original reply or the other reader. Under the 0.6.0 guide across 158 points, the skim carried
+87% of the top three points and 69% of all of them, against 99% for the original control (up from
+68% and 46% on the same 158 points under the 0.1.0 guide). The rest is one click away.
 
 **Native** (`native.ts`). Replies written with the plugin on, with the reading notes that say what
-was opened. So far that is five replies from the session that built the plugin: the skim was 16% of
-the full text, and in the three replies with a reading note I read 51% of the words. I was clicking
-everything to see if it worked, so that number is not typical of anything.
+was opened. Across 166 stretched replies in 57 working sessions under 0.6.0 (leaving out
+`product test` sessions), the skim was 48% of the full text (33,001 of 69,017 words). In the 105
+replies followed by a reading note, the skim was 48% (23,454 of 48,579 words), and after clicks
+the reader read 52% (25,366 words).
 
 **Depth** (`depth.ts`). Whether Claude stops writing stretches deep in a long session. It counts
-the replies of 150 words or more that hold a stretch, by the context tokens their request read, and
-only where that request carried the guide: Claude Code 2.1.300 to 2.1.322 record each request's
-system prompt in the transcript. On 667 of my transcripts, 1,137 of 1,171 such replies held a
-stretch (97%): 92 of 92 under 100k tokens, 319 of 342 at 400k and over (93%). Where the request
-carried no guide, as in a headless session, 5 of 2,832 did. It prints counts only, so its output
-can go into an issue as it is.
+the replies of 150 `full` words or more (with every stretch open, so raw `{{short|long}}` markup
+does not push shorter stretched replies over the bar) that hold a stretch, by the context tokens
+their request read, and only where that request carried the guide: Claude Code 2.1.300 to 2.1.334
+record each request's system prompt in the transcript. Beside the pooled depth buckets, it prints
+the same buckets restricted to guided sessions that span under 100k to 200k+ tokens, removing
+cross-session task confounding. It prints counts only, so its output can go into an issue as it is.
 
 **Live** (`live.ts`). Where Native measures the words of replies that hold a stretch, Live counts
 how often replies in real sessions go wrong, by the guide and the model that wrote them. For every
@@ -52,8 +60,12 @@ are not counted); `keeps-short-words` once more with a closing block's stretch l
 gist of that block written as a new sentence is in none of its lines; whether a link in view hides
 several sections or a list; and whether a reply under 40 words still holds a stretch, the live form
 of `no-stretch-in-short-reply`, since no task says a reply is short.
-From the reading notes it counts the links the reader opened. It prints counts only, and calls no
-model unless asked for the label rate: with `--labels <file> --judge <model>`, a judge says of each
+From the reading notes it counts the links the reader opened, both over all noted replies and over
+sessions that recorded at least one click (separating interactive sessions from automated panes or
+surfaces where clicks never reach the plugin), and prints `skim / full` and `read / full` on the
+same noted-reply subset so opening stretches never shares a column with unstretched replies'
+denominator. Product-test sessions (`product test` in the system prompt) are left out automatically.
+It prints counts only, and calls no model unless asked for the label rate: with `--labels <file> --judge <model>`, a judge says of each
 link in view whether its short form is a label, one that only names or announces its long form. A
 closing block's link is left out, as the guide asks for its short form in a bullet of its own. The
 file keeps each verdict under a hash of what the judge was asked, never a reply's text, so a later
@@ -65,13 +77,14 @@ adopted on (Adopting a guide, below).
 ## Read these numbers honestly
 
 - The replay is a **rewrite** of replies written without the plugin, not replies Claude wrote with
-  it from the start. Native replies may stretch differently.
+  it from the start. Offline rewrites see the whole finished reply and compress to 28%; native 0.6.0
+  replies written in one pass during tool work average 48% on stretched replies.
 - These are **my** replies, written under my own instructions, which ask for a status block at the
   end of every reply. My replies run long. If yours are short, you will save less.
 - The coverage grader is a model, and model graders have their own tastes. The control row is there
   to show how strict it is.
-- The native sample is five replies from one session.
-- It measures words, not time or understanding.
+- All 18 replay sessions and 57 native sessions come from one person's coding projects.
+- It measures words and extracted points, not reading time or human comprehension.
 
 ## Run it on your own transcripts
 
@@ -105,10 +118,19 @@ answers two ways:
   full answer.
 
 ```
+bun bench/ab.ts check-judge --judge sonnet
 bun bench/ab.ts tasks --out bench/out/<run> --arm g0 --arm no-length-rule [--repeats 2] [--writer opus] [--judge sonnet] [--effort medium]
 bun bench/ab.ts tasks-report --out bench/out/<run>
 bun bench/ab.ts override --out bench/out/<run> --arm no-length-rule --repeat 1 --task cache-options --rule items-stay-visible --holds true --reason "<why the rule is wrong here>"
 ```
+
+`check-judge` checks the judge model against four known controls (complete answer, missing point,
+forbidden claim, gist vs label), and grading runs in `ab.ts` run the same four controls automatically
+before writing grades. Tasks in `tasks.ts` can also carry `turns` (earlier user and assistant turns,
+with optional `opened` short forms that attach the plugin's `<system-reminder>` reading note on the
+wire via `CLAUDE_CODE_EXTRA_BODY`, checked under Claude Code 2.1.334) to test reading-note repetition
+and multi-turn session habits. `tasks-report` splits both layout rules and must-know point coverage
+between choosing tasks and `heldOut` tasks.
 
 This example compares `g0` with `no-length-rule`, which drops the fixed sentence limit. `g7` would
 add nothing: the plugin guide already holds its list line, so `g7` equals `g0`.
@@ -180,8 +202,9 @@ are the session's own.
 
 ```
 bun bench/resend.ts cases --out bench/out/<run> --where closing ~/.claude/projects/<project>/*.jsonl
-bun bench/resend.ts verify --out bench/out/<run>
-bun bench/resend.ts run --out bench/out/<run> --arm g0 --arm closing-gist-first --repeats 3
+bun bench/resend.ts verify --no-tools --out bench/out/<run>
+bun bench/resend.ts run --no-tools --out bench/out/<run> --arm g0 --arm closing-gist-first --repeats 3
+bun bench/resend.ts grade --out bench/out/<run> --judge sonnet
 bun bench/resend.ts report --out bench/out/<run>
 ```
 
@@ -208,9 +231,12 @@ Read it with these in mind:
   230 KiB to 1.1 MiB each at sixteen session starts sent under Claude Code 2.1.326), and under a
   changed guide the first send finds none of that conversation cached. A settings file over 2 MiB
   is refused (Claude Code 2.1.304), so replies deep in a long session cannot be sent.
-- A reply that asks for a tool ends the request there and is not read. Under a changed guide that
-  happened roughly twice as often as under the session's own (`docs/BACKLOG.md`,
-  `closing-gist-kept`), so a changed guide is read on fewer replies.
+- Without `--no-tools`, a reply that asks for a tool ends the request there and is not read; under a
+  changed guide that happened roughly twice as often as under the session's own (`docs/BACKLOG.md`,
+  `closing-gist-kept`). Passing `--no-tools` (after `verify --no-tools`) sets
+  `tool_choice: {"type":"none"}` while keeping the recorded `tools` definitions intact, eliminating
+  tool-call censoring. `grade` then scores every text reply for judged labels and blind-reader
+  `must-know` skim coverage against points extracted from the recorded reply.
 - It measures one request with everything earlier in the session kept as it was, not what a guide
   does over a session.
 - The case file names your transcripts and the replies hold your sessions' text. Keep the run under
@@ -241,7 +267,7 @@ guide replaces the plugin's when it does better there. Three steps:
    since the trial started:
 
    ```
-   bun bench/live.ts --since <the trial's first day> --guide candidate=<file> ~/.claude/projects/*/*.jsonl
+   bun bench/live.ts --since <the trial's first day> --guide candidate=<file> --target label --min-sessions 30 --margin 5 ~/.claude/projects/*/*.jsonl
    ```
 
    `--since` leaves out every session whose first reply was written before that day (UTC), its
@@ -261,9 +287,12 @@ guide replaces the plugin's when it does better there. Three steps:
    replies keep the guide names and the verdicts they were counted with, so give both machines the
    same `--guide` names and the same judge.
 
-The candidate is adopted when, for the rate written down in step 2, the whole interval of the
-difference lies below zero, and no other rate's whole interval lies above zero. Otherwise the
-plugin's guide stays. Either way, clear the setting.
+The candidate is adopted when, on a model with at least `--min-sessions` sessions per guide
+(default 30), the whole 95% interval of the target rate's difference lies below zero (`high < 0`),
+and every other powered rate's upper 95% bound lies at or below `+<margin>` points (`high <= margin`,
+default `+5` points — testing non-inferiority rather than waiting for `low > 0` proved harm, which
+lets noisy or zero-baseline regressions slip through). Otherwise the plugin's guide stays. Either
+way, clear the setting.
 
 Read the count once, at the number of sessions fixed in step 2: an interval read again and again
 until it clears zero will clear it by chance. The interval is taken over sessions, because a
@@ -272,5 +301,6 @@ replies. With fewer than a few dozen sessions per guide it is usually too wide t
 but a large difference.
 
 What the count cannot see: whether the first reading still tells the reader what they need; that
-takes the judge, on the tasks. It also leaves out any session whose requests are not recorded
-(Claude Code 2.1.300 to 2.1.322 record them), since the guide is read from the recorded request.
+takes the judge, on the tasks or on `resend.ts grade`. It also leaves out any session whose requests
+are not recorded (Claude Code 2.1.300 to 2.1.334 record them), since the guide is read from the
+recorded request.

@@ -5,18 +5,10 @@
 import { isOpenable, parse, stretches } from '../hooks/parse.ts'
 import type { Stretch } from '../hooks/parse.ts'
 import type { Label } from './grading.ts'
-import { draw, measure } from './measure.ts'
+import { draw, LONG_WORDS, measure, MIN_WORDS as SHORT_WORDS } from './measure.ts'
 import type { Measure } from './measure.ts'
 import { dropsWords, hiddenIn, isRuleId, RULES, verdictsOf } from './rules.ts'
 import type { Hidden, RuleId } from './rules.ts'
-
-/** The words from which a reply counts as long: the bar depth.ts sets, taken here on the words with every stretch open. */
-const LONG_WORDS = 150
-/**
- * The words under which a reply needs no stretch by the guide's last bullet: the bar replay.ts sets.
- * No task says a live reply is short, so this stands in for it under `no-stretch-in-short-reply`.
- */
-const SHORT_WORDS = 40
 
 /** One reply, counted: its words closed and open, and those the reader had read where a reading note followed. */
 export type Counted = Measure & {
@@ -198,6 +190,55 @@ export function differenceOf(base: readonly Tally[], candidate: readonly Tally[]
   const at = (share: number) => found[Math.min(found.length - 1, Math.floor(share * found.length))] ?? NaN
 
   return { difference: rateOf(candidate) - rateOf(base), low: at(0.025), high: at(0.975) }
+}
+
+export type GuardCheck = {
+  name: string
+  status: 'pass' | 'fail' | 'underpowered'
+  sessions: [base: number, candidate: number]
+  difference?: number
+  low?: number
+  high?: number
+}
+
+export type TrialVerdict = {
+  adopts: boolean
+  reason: string
+  target: GuardCheck
+  guards: GuardCheck[]
+}
+
+/**
+ * Evaluates a candidate guide against `base` on a pre-specified `target` rate and `guards`:
+ * - `target` passes only when both arms have at least `minSessions` sessions and the whole 95% interval lies below zero (`high < 0`).
+ * - Each guard with at least `minSessions` sessions in both arms passes only when its upper 95% bound is at most `+margin` (`high <= margin`),
+ *   testing non-inferiority rather than waiting for `low > 0` proved harm. Underpowered guards are reported, not treated as passing or failing.
+ */
+export function verdictOf(
+  baseReplies: readonly Counted[],
+  candidateReplies: readonly Counted[],
+  options: { target: Failure; guards: readonly Failure[]; minSessions?: number; margin?: number; draws?: number },
+): TrialVerdict {
+  const minSessions = options.minSessions ?? 30
+  const margin = options.margin ?? 0.05
+  const draws = options.draws ?? 10_000
+  const check = (failure: Failure, bound: (high: number) => boolean): GuardCheck => {
+    const base = talliesOf(baseReplies, failure)
+    const candidate = talliesOf(candidateReplies, failure)
+    const sessions: [number, number] = [base.length, candidate.length]
+    const d = differenceOf(base, candidate, draws)
+    if (base.length < minSessions || candidate.length < minSessions || d === undefined) {
+      return { name: failure.name, status: 'underpowered', sessions, ...(d !== undefined && d) }
+    }
+    return { name: failure.name, status: bound(d.high) ? 'pass' : 'fail', sessions, ...d }
+  }
+  const target = check(options.target, high => high < 0)
+  const guards = options.guards.filter(g => g.name !== options.target.name).map(g => check(g, high => high <= margin))
+  const broken = guards.filter(g => g.status === 'fail').map(g => g.name)
+  if (target.status === 'underpowered') return { adopts: false, reason: `target has fewer than ${minSessions} sessions per guide (${target.sessions[0]} and ${target.sessions[1]})`, target, guards }
+  if (target.status === 'fail') return { adopts: false, reason: 'target interval does not lie below zero', target, guards }
+  if (broken.length > 0) return { adopts: false, reason: `guardrail upper bound exceeds +${Math.round(100 * margin)} points: ${broken.join('; ')}`, target, guards }
+  return { adopts: true, reason: `target interval lies below zero and all powered guardrails stay at or below +${Math.round(100 * margin)} points`, target, guards }
 }
 
 /**

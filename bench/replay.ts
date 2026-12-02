@@ -2,89 +2,160 @@
 // rewritten by Claude with the plugin's guide, told to keep every fact and add nothing, and then
 // measured. Short replies (under MIN_WORDS) need no stretches by the guide's own rule and are
 // counted as they are, without a model call.
-//   node bench/replay.ts --per-project 20 <~/.claude/projects/<dir>>... > bench/out/replay.jsonl
+//   node bench/replay.ts [--per-project 20] [--seed 7] [--model opus] [--effort high] <~/.claude/projects/<dir>>... > bench/out/replay.jsonl
+//   node bench/replay.ts --slots <existing-replay.jsonl> [--projects-root ~/.claude/projects] [--model opus] > bench/out/replay-060.jsonl
 // Needs a signed-in `claude`. Raw text stays in bench/out/, which git ignores.
 import { execFile } from 'node:child_process'
-import { readdirSync } from 'node:fs'
-import { promisify } from 'node:util'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
 import { GUIDE } from '../hooks/guide.ts'
-import { measure, render, words } from './measure.ts'
+import { claudeArgs, resultOf, REWRITE } from './grading.ts'
+import { isRefusal, measure, MIN_WORDS, recall, render, words } from './measure.ts'
 import { turnsOf } from './transcripts.ts'
+import type { Turn } from './transcripts.ts'
 
-const run = promisify(execFile)
-const MIN_WORDS = 40
-const args = process.argv.slice(2)
-const option = (name: string, fallback: number) => {
-  const at = args.indexOf(name)
-  return at === -1 ? fallback : Number(args.splice(at, 2)[1])
-}
-const perProject = option('--per-project', 20)
-const seed = option('--seed', 7)
-const concurrency = option('--concurrency', 3)
-const dirs = args
+const MAX_FAILURES = 8
+const { values, positionals: dirs } = parseArgs({
+  allowPositionals: true,
+  options: {
+    'per-project': { type: 'string' },
+    seed: { type: 'string' },
+    concurrency: { type: 'string' },
+    model: { type: 'string' },
+    effort: { type: 'string' },
+    slots: { type: 'string' },
+    'projects-root': { type: 'string' },
+  },
+})
+const intOption = (raw: string | undefined, fallback: number) => (raw === undefined ? fallback : Number(raw))
+const perProject = intOption(values['per-project'], 20)
+const seed = intOption(values.seed, 7)
+const concurrency = intOption(values.concurrency, 3)
+const model = values.model ?? 'opus'
+const effort = values.effort
+const slotsFile = values.slots
+const projectsRoot = values['projects-root'] ?? `${homedir()}/.claude/projects`
 
 /** A small seeded generator, so the same transcripts always give the same sample. */
 function random(state: number) {
   return () => ((state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32)
 }
 
-const PROMPT = (reply: string) =>
-  `Below is a reply you wrote earlier in a coding session, before stretches existed. Rewrite it the way you would write it now, with stretches: keep every fact, step, command, file path, number and decision it contains, leave nothing out, and add nothing new. With every stretch open, the text must say everything the original says. Output only the rewritten reply, nothing before or after it.\n\n<reply>\n${reply}\n</reply>`
+const BLANK = mkdtempSync(join(tmpdir(), 'cc-stretch-replay-'))
 
-async function rewrite(reply: string): Promise<string> {
-  const { stdout } = await run('claude', ['-p', '--model', 'opus', '--setting-sources', 'project,local', '--strict-mcp-config',
-    '--no-session-persistence', '--tools', '', '--output-format', 'json', '--append-system-prompt', GUIDE, PROMPT(reply)],
-    { maxBuffer: 1 << 26, timeout: 300000 })
-  // As of Claude Code 2.1.294, --output-format json prints the run's events; the answer is the result event.
-  const events = JSON.parse(stdout) as { type?: string; result?: string }[]
-  const result = events.find(e => e.type === 'result')?.result
-  if (typeof result !== 'string') throw new Error('no result event in the claude output')
-  return result.trim()
+function rewrite(reply: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'claude',
+      claudeArgs(model, REWRITE(reply), { system: GUIDE, ...(effort !== undefined && { effort }) }),
+      { maxBuffer: 1 << 26, timeout: 900000, cwd: BLANK },
+      (error, stdout, stderr) => {
+        try {
+          const { text } = resultOf(stdout)
+          if (isRefusal(text)) throw new Error('stopped by a safety classifier')
+          resolve(text)
+        } catch (parsing) {
+          if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+            reject(new Error('its output passed the buffer limit'))
+            return
+          }
+          if (error?.killed === true && error.signal === 'SIGTERM') {
+            reject(new Error('killed after the time limit'))
+            return
+          }
+          const message = parsing instanceof Error ? parsing.message : String(parsing)
+          const extra = error !== null && stderr.trim() !== '' ? `: ${stderr.trim().split('\n')[0]}` : ''
+          reject(new Error(`${message}${extra}`))
+        }
+      },
+    )
+    child.stdin?.end()
+  })
 }
 
-/** How many of the original's content words (four letters or more) the full rewrite still has. */
-function recall(original: string, full: string): number {
-  const bag = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}_'-]{4,}/gu) ?? [])
-  const before = bag(original), after = bag(full)
-  return before.size === 0 ? 1 : [...before].filter(w => after.has(w)).length / before.size
-}
+type Planned = { project: string; turn: Turn }
+const planned: Planned[] = []
 
-const jobs: (() => Promise<void>)[] = []
-for (const dir of dirs) {
-  const project = dir.split('/').filter(Boolean).pop() ?? dir
-  const turns = readdirSync(dir).filter(f => f.endsWith('.jsonl')).flatMap(f => turnsOf(`${dir}/${f}`)).filter(t => words(t.reply) > 0)
-  // A seeded Fisher-Yates shuffle: every reply is equally likely to be sampled.
-  const pick = random(seed)
-  const shuffled = [...turns]
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(pick() * (i + 1))
-    const a = shuffled[i], b = shuffled[j]
-    if (a !== undefined && b !== undefined) {
-      shuffled[i] = b
-      shuffled[j] = a
-    }
+type Slot = { project: string; session: string; turn: number }
+function readSlot(line: string): Slot {
+  const raw: unknown = JSON.parse(line)
+  if (typeof raw !== 'object' || raw === null) throw new Error('--slots row is not an object')
+  const project = Reflect.get(raw, 'project'), session = Reflect.get(raw, 'session'), turn = Reflect.get(raw, 'turn')
+  if (typeof project !== 'string' || typeof session !== 'string' || !Number.isInteger(turn)) {
+    throw new Error('--slots row wants string project, string session, and integer turn')
   }
-  const sample = shuffled.slice(0, perProject)
-  for (const turn of sample) {
-    jobs.push(async () => {
+  return { project, session, turn: Number(turn) }
+}
+
+if (slotsFile !== undefined) {
+  const slots = readFileSync(slotsFile, 'utf8').split('\n').filter(Boolean).map(readSlot)
+  const cache = new Map<string, Turn[]>()
+  for (const slot of slots) {
+    const file = `${projectsRoot}/${slot.project}/${slot.session}.jsonl`
+    let turns = cache.get(file)
+    if (turns === undefined) {
+      turns = turnsOf(file)
+      cache.set(file, turns)
+    }
+    const turn = turns.find(t => t.index === slot.turn)
+    if (turn === undefined) console.error(`missing turn ${slot.project} ${slot.session} #${slot.turn}`)
+    else planned.push({ project: slot.project, turn })
+  }
+} else {
+  for (const dir of dirs) {
+    const project = dir.split('/').filter(Boolean).pop() ?? dir
+    // Sorted before shuffling so filesystem entry order never alters a seeded sample.
+    const turns = readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort().flatMap(f => turnsOf(`${dir}/${f}`)).filter(t => words(t.reply) > 0)
+    const pick = random(seed)
+    const shuffled = [...turns]
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(pick() * (i + 1))
+      const a = shuffled[i], b = shuffled[j]
+      if (a !== undefined && b !== undefined) {
+        shuffled[i] = b
+        shuffled[j] = a
+      }
+    }
+    for (const turn of shuffled.slice(0, perProject)) planned.push({ project, turn })
+  }
+}
+
+// Output order matches the sampled order, not API completion order, so downstream slices never favour shorter replies.
+const outputs: (string | undefined)[] = new Array(planned.length)
+let next = 0
+let consecutiveFailures = 0
+try {
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    for (let i = next++; i < planned.length; i = next++) {
+      if (consecutiveFailures >= MAX_FAILURES) break
+      const item = planned[i]
+      if (item === undefined) continue
+      const { project, turn } = item
       const original = words(turn.reply)
       const row = { source: 'replay', project, session: turn.session, turn: turn.index, original }
       if (original < MIN_WORDS) {
-        console.log(JSON.stringify({ ...row, skim: original, full: original, rewritten: false, recall: 1 }))
-        return
+        outputs[i] = JSON.stringify({ ...row, skim: original, full: original, rewritten: false, recall: 1 })
+        continue
       }
       try {
         const text = await rewrite(turn.reply)
         const m = measure(text)
-        console.log(JSON.stringify({ ...row, ...m, rewritten: true, recall: recall(turn.reply, render(text, 'all')), text }))
+        outputs[i] = JSON.stringify({ ...row, ...m, rewritten: true, recall: recall(turn.reply, render(text, 'all')), text })
+        consecutiveFailures = 0
       } catch (error) {
+        consecutiveFailures += 1
         console.error(`skipped ${project} ${turn.session} #${turn.index}: ${(error as Error).message.split('\n')[0]}`)
       }
-    })
+    }
+  }))
+  if (consecutiveFailures >= MAX_FAILURES) {
+    console.error(`stopped: ${MAX_FAILURES} calls failed in a row`)
+    process.exitCode = 1
   }
+} finally {
+  rmSync(BLANK, { recursive: true, force: true })
 }
 
-let next = 0
-await Promise.all(Array.from({ length: concurrency }, async () => {
-  for (let job = jobs[next++]; job !== undefined; job = jobs[next++]) await job()
-}))
+for (const line of outputs) if (line !== undefined) console.log(line)

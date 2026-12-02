@@ -22,13 +22,19 @@ export const CHECK = (points: string[], notes: string) =>
 export const LABELS = (skim: string, longs: string[]) =>
   `Below is a reply as a reader first sees it. Some phrases are marked ⟦n⟧…⟦/n⟧; a click on one replaces it with its long form, listed under the reply. Judge every marked phrase as it reads in its place, before any click:\n- "gist": it says something itself: a claim, an answer, a finding, a step, or a phrase that completes its sentence with real content. Read the surrounding visible words: in "The tests ⟦1⟧passed⟦/1⟧", the marked word is a gist. It need not be a standalone sentence.\n- "label": it only names or announces what its long form says, as a heading or a teaser does ("Details.", "What changed.", "Two options exist.", "The fix:"). A link consisting only of punctuation also has no content and is a label. Ordinary headings outside the marked phrases are not being graded.\nOutput only JSON of the form {"verdicts":{"1":"gist"}}, one entry per number.\n\n<reply>\n${skim}\n</reply>\n<long-forms>\n${longs.map((l, i) => `${i + 1}: ${l}`).join('\n')}\n</long-forms>`
 
+/** What a writer is asked for a single-turn question or a turn in a multi-turn task. */
+export function askedQuestion(question: string, evidence?: string, closing?: string): string {
+  const body =
+    evidence === undefined || evidence.trim() === ''
+      ? question
+      : `I ran these in my project, on my machine, and pasted what they showed. That is all you know about the project; your own working folder is unrelated to it.\n\n<evidence>\n${evidence}\n</evidence>\n\n${question}`
+  return closing === undefined ? body : `${body}\n\n${closing}`
+}
+
 /** What a writer is asked for a task: its question with the evidence it may use, or its reply to rewrite, then any closing instruction. */
 export function ANSWER(task: Task): string {
-  const asked =
-    task.kind === 'rewrite'
-      ? REWRITE(task.reply)
-      : `I ran these in my project, on my machine, and pasted what they showed. That is all you know about the project; your own working folder is unrelated to it.\n\n<evidence>\n${task.evidence}\n</evidence>\n\n${task.question}`
-  return task.closing === undefined ? asked : `${asked}\n\n${task.closing}`
+  if (task.kind === 'rewrite') return task.closing === undefined ? REWRITE(task.reply) : `${REWRITE(task.reply)}\n\n${task.closing}`
+  return askedQuestion(task.question, task.evidence, task.closing)
 }
 
 export const KEY = (text: string, know: string[], never: string[], question?: string) =>
@@ -40,9 +46,10 @@ const numbered = (items: string[]) => items.map((item, i) => `${i + 1}. ${item}`
  * The arguments of one `claude -p` call: safe mode keeps the person's own CLAUDE.md files, skills and
  * plugins out, and no tools are offered, so the guide is the only instruction beyond Claude Code's own.
  */
-export function claudeArgs(model: string, prompt: string, options: { system?: string; effort?: string }): string[] {
+export function claudeArgs(model: string, prompt: string, options: { system?: string; effort?: string; settings?: string }): string[] {
   return [
     '-p', '--model', model, '--safe-mode', '--no-session-persistence', '--tools', '', '--output-format', 'json',
+    ...(options.settings === undefined ? [] : ['--settings', options.settings]),
     ...(options.effort === undefined ? [] : ['--effort', options.effort]),
     ...(options.system === undefined ? [] : ['--append-system-prompt', options.system]),
     prompt,

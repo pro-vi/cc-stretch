@@ -1,7 +1,8 @@
 // Counts how often replies written in live sessions go wrong, by the guide and the model that wrote
 // them (bench/README.md, Live), and how two guides differ. Only replies whose request is recorded
-// with a guide in its system prompt are counted (Claude Code 2.1.300 to 2.1.322 record it).
+// with a guide in its system prompt are counted (Claude Code 2.1.300 to 2.1.334 record it).
 //   bun bench/live.ts [--guide <name>=<file>]... [--since <YYYY-MM-DD>] [--against <name>] [--sessions]
+//                     [--target <rate>] [--min-sessions 30] [--margin 5]
 //                     [--labels <file> [--judge <model>] [--concurrency 4]]
 //                     [--write-counts <file>] [--counts <file>]... [~/.claude/projects/*/*.jsonl]
 // A recorded guide is named `shipped` when it is the plugin's own, by its name in guides.ts when it
@@ -30,8 +31,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { GUIDE } from '../hooks/guide.ts'
-import { counted, countedIn, differenceOf, FAILURES, guideIn, LABEL, sum, takesLabel, talliesOf, totalOf } from './counts.ts'
-import type { Counted, CountedRow } from './counts.ts'
+import { counted, countedIn, differenceOf, FAILURES, guideIn, LABEL, sum, takesLabel, talliesOf, totalOf, verdictOf } from './counts.ts'
+import type { Counted, CountedRow, Failure } from './counts.ts'
 import { claudeArgs, LABELS, readLabels, resultOf } from './grading.ts'
 import type { Label } from './grading.ts'
 import { VARIANTS } from './guides.ts'
@@ -65,6 +66,7 @@ const { values: flags, positionals: paths } = (() => {
         guide: { type: 'string', multiple: true }, since: { type: 'string' }, against: { type: 'string' }, sessions: { type: 'boolean' },
         labels: { type: 'string' }, judge: { type: 'string' }, concurrency: { type: 'string' },
         'write-counts': { type: 'string' }, counts: { type: 'string', multiple: true },
+        target: { type: 'string' }, margin: { type: 'string' }, 'min-sessions': { type: 'string' },
       },
       allowPositionals: true,
     })
@@ -73,7 +75,7 @@ const { values: flags, positionals: paths } = (() => {
   }
 })()
 const countFiles = flags.counts ?? []
-if (paths.length === 0 && countFiles.length === 0) fail('usage: bun bench/live.ts [--guide <name>=<file>]... [--since <YYYY-MM-DD>] [--against <name>] [--sessions] [--labels <file> [--judge <model>] [--concurrency 4]] [--write-counts <file>] [--counts <file>]... [<transcript.jsonl>...]')
+if (paths.length === 0 && countFiles.length === 0) fail('usage: bun bench/live.ts [--guide <name>=<file>]... [--since <YYYY-MM-DD>] [--against <name>] [--sessions] [--target <rate>] [--min-sessions 30] [--margin 5] [--labels <file> [--judge <model>] [--concurrency 4]] [--write-counts <file>] [--counts <file>]... [<transcript.jsonl>...]')
 const since = flags.since
 if (since !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(since)) fail(`--since wants a day as YYYY-MM-DD, not ${since}`)
 const base = flags.against ?? 'shipped'
@@ -82,6 +84,10 @@ if (flags.judge !== undefined && labelsFile === undefined) fail('--judge needs -
 if (flags.concurrency !== undefined && flags.judge === undefined) fail('--concurrency needs --judge')
 const concurrency = Number(flags.concurrency ?? 4)
 if (!Number.isInteger(concurrency) || concurrency < 1) fail(`--concurrency wants a whole number of at least 1, not ${flags.concurrency ?? ''}`)
+const marginPoints = flags.margin === undefined ? 5 : Number(flags.margin)
+if (!Number.isFinite(marginPoints) || marginPoints < 0) fail(`--margin wants a non-negative number of percentage points, not ${flags.margin ?? ''}`)
+const minSessions = flags['min-sessions'] === undefined ? 30 : Number(flags['min-sessions'])
+if (!Number.isInteger(minSessions) || minSessions < 1) fail(`--min-sessions wants a whole number of at least 1, not ${flags['min-sessions'] ?? ''}`)
 
 // Each guide's text by its name. A text keeps the first name it was given, and a name from --guide comes first.
 const named = new Map<string, string>()
@@ -117,13 +123,17 @@ function questionOf(reply: string): Question | undefined {
 // The replies to count, in the order met, each with what the judge is asked about it where labels are counted.
 type Kept = { model: string; guide: string; begun: string; session: string; reply: string; opened?: ReadonlySet<string>; question?: Question }
 const kept: Kept[] = []
-const left = { unread: 0, unrecorded: 0, unguided: 0, early: 0 }
+const left = { unread: 0, unrecorded: 0, unguided: 0, early: 0, productTest: 0 }
 for (const path of paths) {
   let session: ReturnType<typeof sessionOf>
   try {
     session = sessionOf(path)
   } catch {
     left.unread += 1
+    continue
+  }
+  if ([...session.systems.values()].some(system => system.includes('product test'))) {
+    left.productTest += session.turns.length
     continue
   }
   const guides = new Map([...session.systems].map(([hash, system]) => [hash, guideIn(system, named, GUIDE_HEADING)]))
@@ -293,7 +303,7 @@ const points = (rate: number) => `${rate > 0 ? '+' : ''}${Math.round(100 * rate)
 console.log(
   [
     `Live replies whose request carried a guide, in ${paths.length - left.unread} transcripts${left.unread > 0 ? ` (${left.unread} more could not be read)` : ''}${since === undefined ? '' : `, in sessions begun on ${since} or later`}.`,
-    `Left out: ${left.unrecorded} replies whose request is not recorded, ${left.unguided} whose request carried no guide${since === undefined ? '' : `, ${left.early} in sessions begun earlier`}.`,
+    `Left out: ${left.unrecorded} replies whose request is not recorded, ${left.unguided} whose request carried no guide${since === undefined ? '' : `, ${left.early} in sessions begun earlier`}${left.productTest === 0 ? '' : `, ${left.productTest} in product-test sessions`}.`,
     ...(elsewhere.length === 0 ? [] : [`Added from --counts, as counted where their transcripts are: ${elsewhere.length} replies in ${new Set(elsewhere.map(row => row.counted.session)).size} sessions.`]),
     ...(flags.sessions
       ? ['Under each guide: its replies and their sessions, then the sessions each rate can be taken over.']
@@ -304,6 +314,11 @@ console.log(
 )
 
 const failures = hasLabels ? [...FAILURES, LABEL] : FAILURES
+const targetFailure: Failure | undefined = (() => {
+  if (flags.target === undefined) return undefined
+  const want = flags.target === 'label' ? LABEL.name : flags.target
+  return failures.find(f => f.name === want) ?? fail(`--target ${flags.target} is not among the counted rates: ${failures.map(f => f.name).join('; ')}`)
+})()
 const models = [...found].sort(([, a], [, b]) => sum([...b.values()].map(r => r.length)) - sum([...a.values()].map(r => r.length)))
 for (const [model, byGuide] of models) {
   const guides = [...byGuide.keys()].sort((a, b) => (a === base ? -1 : b === base ? 1 : (byGuide.get(b)?.length ?? 0) - (byGuide.get(a)?.length ?? 0)))
@@ -327,6 +342,10 @@ for (const [model, byGuide] of models) {
     continue
   }
   const noted = (replies: Counted[]) => replies.filter(reply => reply.opened !== undefined && reply.inView > 0)
+  const inClickedSessions = (replies: Counted[]) => {
+    const clicked = new Set(replies.filter(r => (r.opened ?? 0) > 0).map(r => r.session))
+    return noted(replies).filter(r => clicked.has(r.session))
+  }
   console.log(
     [
       ...head,
@@ -336,7 +355,9 @@ for (const [model, byGuide] of models) {
         return share(hits, of)
       })),
       row('links the reader opened, of links in view, where a reading note followed', replies => share(sum(noted(replies).map(r => r.opened ?? 0)), sum(noted(replies).map(r => r.inView)))),
-      row('words the reader had then read, of words with every stretch open', replies => percent(sum(noted(replies).map(r => r.read ?? 0)), sum(noted(replies).map(r => r.full)))),
+      row('links the reader opened, in sessions with at least one click', replies => share(sum(inClickedSessions(replies).map(r => r.opened ?? 0)), sum(inClickedSessions(replies).map(r => r.inView)))),
+      row('words with every stretch closed, where a reading note followed', replies => percent(sum(noted(replies).map(r => r.skim)), sum(noted(replies).map(r => r.full)))),
+      row('words the reader had then read, where a reading note followed', replies => percent(sum(noted(replies).map(r => r.read ?? 0)), sum(noted(replies).map(r => r.full)))),
     ].join('\n'),
   )
   const baseReplies = byGuide.get(base)
@@ -347,6 +368,12 @@ for (const [model, byGuide] of models) {
     for (const failure of failures) {
       const d = differenceOf(talliesOf(baseReplies, failure), talliesOf(replies, failure))
       console.log(`- ${failure.name}: ${d === undefined ? 'nothing to compare' : `${points(d.difference)} (${points(d.low)} to ${points(d.high)})`}`)
+    }
+    if (targetFailure !== undefined) {
+      // Where both forms of keeps-short-words are present, guard on the non-closing-block form unless the plain one is the target.
+      const guards = failures.filter(f => !(f.name === 'keeps-short-words' && targetFailure.name !== 'keeps-short-words'))
+      const v = verdictOf(baseReplies, replies, { target: targetFailure, guards, minSessions, margin: marginPoints / 100 })
+      console.log(`\nVerdict (${guide} vs ${base}, min ${minSessions} sessions/guide, guardrail bound +${marginPoints} pts): ${v.adopts ? 'ADOPT' : 'KEEP BASE'} — ${v.reason}`)
     }
   }
 }

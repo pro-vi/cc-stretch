@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { counted, countedIn, differenceOf, FAILURES, guideIn, LABEL, rateOf, talliesOf } from '../bench/counts.ts'
-import { measure, openedFrom, render, words } from '../bench/measure.ts'
+import { counted, countedIn, differenceOf, FAILURES, guideIn, LABEL, rateOf, talliesOf, verdictOf } from '../bench/counts.ts'
+import { isRefusal, measure, openedFrom, recall, render, words } from '../bench/measure.ts'
+import { MESSAGES, promptForComparison, readingNoteFor } from '../bench/messages.ts'
 import { shortsNamed } from '../bench/opened.ts'
 import { growthOf } from '../hooks/grow.ts'
 import { parse } from '../hooks/parse.ts'
@@ -55,13 +56,34 @@ describe('benchmark measures', () => {
     expect(growthOf('result.md', parse('/srv/logs/r69/other.md')).missing).toBe(1)
   })
 
-  test('counts words that hold a letter or a digit, not markup or punctuation', async () => {
+  test('counts words that hold a letter or a digit, not markup or punctuation, including unspaced CJK', async () => {
     expect(words('A *b* -- `c` 42 ---')).toBe(4)
+    expect(words('方案一：前缀搜索，只匹配词开头。')).toBe(13)
+    expect(words('超时改为 5 秒')).toBe(6)
   })
 
-  test('reads the opened stretches back from a reading note', async () => {
+  test('recall checks CJK characters, numbers, and short negations alongside 4+-letter words', async () => {
+    expect(recall('排查发现网关重启会丢掉内存队列，今天必须修复。', '排查发现网关在凌晨重启时会丢掉内存重试队列，今天下班前必须修复。')).toBe(1)
+    expect(recall('Tests passed: 0 failed, safe to ship now.', 'Tests passed: 9 failed, not safe to ship now.')).toBeLessThan(1)
+    expect(recall('Do not run migration now.', 'Do run migration now.')).toBeLessThan(1)
+    expect(isRefusal('My previous response to this was stopped by a safety classifier, so I cannot help.')).toBe(true)
+    expect(isRefusal('The build passes on all 47 unit tests.')).toBe(false)
+  })
+
+  test('reads the opened stretches back from a reading note, and builds reading notes matching register.tsx', async () => {
     expect([...openedFrom('Stretchtext: since your last reply the reader opened "a b", "c". They did not open "d".')]).toEqual(['a b', 'c'])
     expect(openedFrom('Stretchtext: the reader opened no stretch of your last reply.').size).toBe(0)
+    expect(openedFrom('Stretchtext: no click on a stretch of your last reply was recorded. The reader may have read only the short forms.').size).toBe(0)
+    const sample = 'One {{first|first detail}} and {{second|second detail}}.'
+    expect(readingNoteFor(sample, ['first'])).toBe('Stretchtext: since your last reply the reader opened "first". They did not open "second".')
+    expect(readingNoteFor(sample, ['second', 'first'])).toBe('Stretchtext: since your last reply the reader opened "second", "first".')
+    expect(readingNoteFor('It merged{{.|, and passed.}} Next {{step|step detail}}.', ['It merged.'])).toBe(
+      'Stretchtext: since your last reply the reader opened "It merged.". They did not open "step".',
+    )
+    expect(readingNoteFor(sample, [])).toContain('Stretchtext: no click on a stretch of your last reply was recorded.')
+    expect(readingNoteFor(sample, undefined)).toBe(undefined)
+    const noteTask = TASKS.find(t => t.id === 'note-unopened-lock')
+    if (noteTask !== undefined) expect(promptForComparison(noteTask)).toContain('<system-reminder>')
   })
 
   test('tells a long form that holds sections or the status block from one that holds neither', async () => {
@@ -175,6 +197,17 @@ describe('live counts', () => {
     expect([spread.difference, spread.low, spread.high > 0.4]).toEqual([0.225, 0, true])
     expect(differenceOf(none, uneven, 2000)).toEqual(spread)
     expect(differenceOf([], none)).toBe(undefined)
+  })
+
+  test('verdictOf enforces session power on target and upper-bound non-inferiority on guardrails', async () => {
+    const ksw = failureNamed("keeps-short-words, a closing block's stretch left out")
+    const base = Array.from({ length: 10 }, (_, i) => counted(`b${i}`, `${LONG} ${KEPT}`, undefined, ['label']))
+    const betterAndSafe = Array.from({ length: 10 }, (_, i) => counted(`c${i}`, `${LONG} ${KEPT}`, undefined, ['gist']))
+    const betterButDrops = Array.from({ length: 10 }, (_, i) => counted(`d${i}`, `${LONG} ${i < 4 ? REWORDED : KEPT}`, undefined, ['gist']))
+    expect(verdictOf(base, betterAndSafe, { target: LABEL, guards: [ksw], minSessions: 20, draws: 500 }).adopts).toBe(false)
+    expect(verdictOf(base, betterAndSafe, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.05, draws: 500 }).adopts).toBe(true)
+    const rejected = verdictOf(base, betterButDrops, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.05, draws: 500 })
+    expect([rejected.adopts, rejected.guards[0]?.status]).toEqual([false, 'fail'])
   })
 
   test('a recorded system prompt is named by the longest guide it holds, and one under the heading alone is unnamed', async () => {
@@ -348,9 +381,29 @@ describe('tasks and guide variants', () => {
       if (task.kind !== 'rewrite') for (const part of task.series ?? []) expect([task.id, part[0], part.some(word => `${task.question}\n${task.evidence}`.toLowerCase().includes(word.toLowerCase()))]).toEqual([task.id, part[0], true])
       expect([task.id, task.key.know.length > 0]).toEqual([task.id, true])
     }
-    expect(TASKS.filter(t => t.heldOut === true).map(t => t.id)).toEqual(['rollout-evidence', 'search-options-zh', 'auth-options', 'parser-status', 'review-fixes', 'cleanup-left', 'estimate-sources', 'incident-plan-zh', 'framework-upgrade', 'outage-review'])
+    expect(TASKS.filter(t => t.heldOut === true).map(t => t.id)).toEqual([
+      'rollout-evidence', 'search-options-zh', 'auth-options', 'parser-status',
+      'review-fixes', 'cleanup-left', 'estimate-sources', 'incident-plan-zh',
+      'framework-upgrade', 'outage-review', 'note-unopened-env', 'habit-closing-handoff',
+    ])
     // A closing instruction asks for the two rules `closing-block-last` looks for.
     for (const task of TASKS) if (task.closing !== undefined) expect([task.id, /horizontal rule/.test(task.closing)]).toEqual([task.id, true])
+    // Multi-turn tasks build alternating user and assistant messages with `<system-reminder>` reading notes.
+    const multi = TASKS.find(t => t.id === 'note-partial-open')
+    if (multi === undefined) throw new Error('missing note-partial-open')
+    const wire = MESSAGES(multi)
+    expect(wire?.map(m => m.role)).toEqual(['user', 'assistant', 'user'])
+    expect(wire?.[2]?.content[0]?.text).toContain('<system-reminder>\nStretchtext: since your last reply the reader opened "1. Retries omit `X-Signature-256`.". They did not open "2. Retry backoff caps at 5 seconds.".\n</system-reminder>')
+    // `keyboard-rewrite`'s own wording ("The reply itself.") satisfies `items-stay-visible`.
+    const kb = TASKS.find(t => t.id === 'keyboard-rewrite')
+    if (kb === undefined) throw new Error('missing keyboard-rewrite')
+    const kbAnswer = [
+      '- {{The reply itself needs an initial mouse click.|The reply itself uses a Client element, which listens for keys only after a click.}}',
+      '- {{A toolbar above the prompt works without a mouse.|A toolbar above the prompt is focused with Ctrl+X Tab.}}',
+      '- {{Custom keybindings are fragile.|Custom keybindings only fire when the engine does not handle the action.}}',
+      '- {{Slash commands are slow.|Slash commands are keyboard-only but require typing each command.}}',
+    ].join('\n')
+    expect(verdictsOf(kbAnswer, kb).find(v => v.rule === 'items-stay-visible')?.holds).toBe(true)
   })
 
   test('g0 is the plugin guide, and additive variants only add their declared lines', async () => {

@@ -3,9 +3,10 @@
 // its stretches add words around the short form, how many short forms are only labels (also among
 // the links that hide sections or a list, and the one that hides the closing status block), and how
 // many of the reply's must-know points a blind reader of the shortest version still takes away.
+//   bun bench/ab.ts check-judge [--judge sonnet]                               checks the judge on 4 controls
 //   bun bench/ab.ts corpus --per-project 15 <~/.claude/projects/<dir>>...      freezes bench/out/corpus.jsonl
-//   bun bench/ab.ts run --out <dir> --arm <variant>... [--repeats 3] [--writer haiku]
-//                        [--judge haiku|none] [--effort <level>] [--concurrency 4] [--limit n]
+//   bun bench/ab.ts run --out <dir> --arm <variant>... [--repeats 3] [--writer opus]
+//                        [--judge sonnet|none] [--effort <level>] [--concurrency 4] [--limit n]
 //   bun bench/ab.ts report --out <dir>                                          prints the comparison
 // Each of these three takes --corpus <file> to use a corpus other than bench/out/corpus.jsonl.
 // The tasks commands compare guides on replies written from scratch instead: each arm answers every
@@ -13,7 +14,7 @@
 // closed and open, against the task's key. With --judge none, run and tasks only write. Haiku
 // writes no stretch unless a prompt asks for them (as of Claude Code 2.1.301), so it cannot write here.
 //   bun bench/ab.ts tasks --out <dir> --arm <variant>... [--repeats 1] [--writer opus]
-//                         [--judge haiku|none] [--effort <level>] [--concurrency 4] [--tasks <file>] [--task <id>...] [--limit n]
+//                         [--judge sonnet|none] [--effort <level>] [--concurrency 4] [--tasks <file>] [--task <id>...] [--limit n]
 //   bun bench/ab.ts tasks-report --out <dir>                                    prints the comparison
 //   bun bench/ab.ts tasks --out <dir> --arm g0 --arm shortened --judge none       generates only
 //   bun bench/ab.ts compare --out <dir> [--corpus <file>]                         writes comparison.html, with no scores
@@ -27,7 +28,7 @@
 // ignores.
 import { execFile, execFileSync } from 'node:child_process'
 import { hash } from 'node:crypto'
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -36,11 +37,13 @@ import { drawnAs, parse, stretches } from '../hooks/parse.ts'
 import { CLOSING, closingOf } from './closing.ts'
 import { ANSWER, CHECK, claimsOf, claudeArgs, gradesOf, KEY, LABELS, pointsOf, POINTS, READ, readChecks, readKey, readLabels, readPoints, resultOf, REWRITE } from './grading.ts'
 import type { Claim, Grade, Label } from './grading.ts'
+import { MESSAGES, promptForComparison } from './messages.ts'
+import type { WireMessage } from './messages.ts'
 import { VARIANTS } from './guides.ts'
 import { lock } from './lock.ts'
 import { differences, messageOf, readManifest, rowsOf } from './manifest.ts'
 import type { Manifest } from './manifest.ts'
-import { draw, marked, recall, render, VALID_RECALL, words } from './measure.ts'
+import { draw, isRefusal, marked, MIN_WORDS, recall, render, VALID_RECALL, words } from './measure.ts'
 import { adjudicate, hiddenIn, isRuleId, verdictsOf } from './rules.ts'
 import type { Hidden, Override, RuleId } from './rules.ts'
 import { readTask, stringsOf, TASKS } from './tasks.ts'
@@ -54,8 +57,7 @@ const REPO = new URL('..', import.meta.url).pathname
  * The code that decides what Claude is asked and shown, and which rewrites reach the judge: its
  * prompts and call flags, and the parser and drawing the skim comes from.
  */
-const ASKING_CODE = ['bench/grading.ts', 'bench/measure.ts', 'hooks/parse.ts']
-const MIN_WORDS = 40
+const ASKING_CODE = ['bench/grading.ts', 'bench/measure.ts', 'bench/messages.ts', 'hooks/parse.ts']
 /** Calls failing in a row before the run stops: a spent usage limit or a lost login fails every call. */
 const MAX_FAILURES = 8
 
@@ -83,6 +85,7 @@ const COMMANDS: Map<string, Command> = new Map([
   ['tasks-report', { flags: ['out'], run: tasksReport }],
   ['compare', { flags: ['out', 'corpus'], run: compare }],
   ['override', { flags: ['out', 'arm', 'repeat', 'task', 'rule', 'holds', 'reason'], run: override }],
+  ['check-judge', { flags: ['judge'], run: checkJudge }],
 ])
 const [command = '', ...rest] = process.argv.slice(2)
 const chosen: Command = COMMANDS.get(command) ?? fail(`usage: bun bench/ab.ts ${[...COMMANDS.keys()].join('|')} ...`)
@@ -235,6 +238,7 @@ function frozenRun(out: string): Manifest {
 // ---- Claude ----------------------------------------------------------------------------------
 
 let failures = 0
+let refusalStreak = 0
 let isHalted = false
 /** The models each role has answered with in this run, so a call answered by another stops it. */
 const answeredBy: Partial<Record<Role, string>> = {}
@@ -250,30 +254,57 @@ function noteModels(role: Role, found: unknown[]) {
 }
 
 /** One `claude -p` answer and the models that gave it. Stdin is closed at once, so Claude Code does not wait for piped input. */
-function claude(role: Role, model: string, prompt: string, options: { system?: string; effort?: string } = {}): Promise<{ text: string; models: string[] }> {
+function claude(
+  role: Role,
+  model: string,
+  prompt: string,
+  options: { system?: string; effort?: string; messages?: WireMessage[] } = {},
+): Promise<{ text: string; models: string[] }> {
+  // As of Claude Code 2.1.334, `claude -p --settings` merges `CLAUDE_CODE_EXTRA_BODY` (`{ messages }`)
+  // over the single-turn prompt, letting multi-turn tasks send prior turns and `<system-reminder>` blocks.
+  const settingsDir = options.messages === undefined ? undefined : mkdtempSync(join(tmpdir(), 'cc-stretch-ab-msg-'))
+  const settingsFile = settingsDir === undefined ? undefined : join(settingsDir, 'settings.json')
+  if (settingsFile !== undefined) {
+    writeFileSync(settingsFile, JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ messages: options.messages }) } }), { mode: 0o600 })
+  }
   return new Promise((resolve, reject) => {
-    const child = execFile('claude', claudeArgs(model, prompt, options), { maxBuffer: 1 << 26, timeout: 900000, cwd: BLANK }, (error, stdout, stderr) => {
-      try {
-        const answer = resultOf(stdout)
-        const models = answer.models.join(',')
-        if ((answeredBy[role] ??= models) !== models) {
-          isHalted = true
-          throw new Error(`model changed: the ${role} answered as ${models}, not ${answeredBy[role] ?? ''}`)
+    const child = execFile(
+      'claude',
+      claudeArgs(model, prompt, { ...(options.system !== undefined && { system: options.system }), ...(options.effort !== undefined && { effort: options.effort }), ...(settingsFile !== undefined && { settings: settingsFile }) }),
+      {
+        maxBuffer: 1 << 26,
+        timeout: 900000,
+        cwd: BLANK,
+        env: settingsFile === undefined ? process.env : { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+      },
+      (error, stdout, stderr) => {
+        if (settingsDir !== undefined) rmSync(settingsDir, { recursive: true, force: true })
+        try {
+          const answer = resultOf(stdout)
+          if (isRefusal(answer.text)) throw new Error('stopped by a safety classifier')
+          const models = answer.models.join(',')
+          if ((answeredBy[role] ??= models) !== models) {
+            isHalted = true
+            throw new Error(`model changed: the ${role} answered as ${models}, not ${answeredBy[role] ?? ''}`)
+          }
+          failures = 0
+          refusalStreak = 0
+          resolve(answer)
+        } catch (parsing) {
+          failures += 1
+          const combined = `${messageOf(parsing)} ${stderr}`
+          if (/safety classifier|safeguards flagged/i.test(combined)) refusalStreak += 1
+          // The process's own words say more than "no JSON" when Claude Code refused to start or was killed.
+          const ended = error === null ? '' : typeof error.code === 'number' ? ` (exit ${error.code})` : error.signal ? ` (signal ${error.signal})` : ''
+          const why = error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+            ? 'its output passed the buffer limit'
+            : error?.killed === true && error.signal === 'SIGTERM'
+            ? 'killed after the time limit'
+            : [messageOf(parsing), /\S.*/.exec(stderr)?.[0]].filter(Boolean).join(': ') + ended
+          reject(new Error(why))
         }
-        failures = 0
-        resolve(answer)
-      } catch (parsing) {
-        failures += 1
-        // The process's own words say more than "no JSON" when Claude Code refused to start or was killed.
-        const ended = error === null ? '' : typeof error.code === 'number' ? ` (exit ${error.code})` : error.signal ? ` (signal ${error.signal})` : ''
-        const why = error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-          ? 'its output passed the buffer limit'
-          : error?.killed === true && error.signal === 'SIGTERM'
-          ? 'killed after the time limit'
-          : [messageOf(parsing), /\S.*/.exec(stderr)?.[0]].filter(Boolean).join(': ') + ended
-        reject(new Error(why))
-      }
-    })
+      },
+    )
     child.stdin?.end()
   })
 }
@@ -390,7 +421,10 @@ async function runJobs(jobs: (() => Promise<void>)[], concurrency: number): Prom
         console.error(`${new Date().toISOString()} ${messageOf(error)}`)
         if (failures >= MAX_FAILURES || isHalted) {
           isStopped = true
-          console.error(isHalted ? 'stopped: a model changed during the run' : `stopped: ${MAX_FAILURES} calls failed in a row`)
+          const refusalNote = refusalStreak > 0
+            ? ` (${refusalStreak} flagged by safety safeguards; inspect before resuming on the same account, as a resume sends refused prompts again)`
+            : ''
+          console.error(isHalted ? 'stopped: a model changed during the run' : `stopped: ${MAX_FAILURES} calls failed in a row${refusalNote}`)
         }
       }
     }
@@ -404,8 +438,8 @@ async function runAll() {
   const out = outDir()
   const arms = armsOf()
   const repeats = count('repeats', 3)
-  const writer = flag('writer') ?? 'haiku'
-  const judge = flag('judge') ?? 'haiku'
+  const writer = flag('writer') ?? 'opus'
+  const judge = flag('judge') ?? 'sonnet'
   const effort = flag('effort')
   const concurrency = count('concurrency', 4)
   const replies = corpusReplies().slice(0, count('limit', Infinity))
@@ -425,6 +459,7 @@ async function runAll() {
   const judged = new Set(judgedRows.filter(isOk).map(keyOf))
   const isGrading = judge !== 'none'
   const settled = isGrading ? judged : rewrites
+  let controlCheck: Promise<void> | undefined = judged.size > 0 ? Promise.resolve() : undefined
   noteModels('writer', rewriteRows)
   noteModels('judge', [...pointRows, ...judgedRows])
 
@@ -454,6 +489,7 @@ async function runAll() {
           if (!isGrading || list === undefined) return
           if (shape(r.reply, text).recall < VALID_RECALL) return
           await attempt(judgedFile, slot, async () => {
+            await (controlCheck ??= ensureJudgeControls(judge))
             const { labels, linksInView, labelVerdicts } = await labelsIn(judge, text)
             const notes = await claude('judge', judge, READ(render(text, new Set())))
             const check = await claude('judge', judge, CHECK(list, notes.text))
@@ -471,7 +507,7 @@ async function runTasks() {
   const arms = armsOf()
   const repeats = count('repeats', 1)
   const writer = flag('writer') ?? 'opus'
-  const judge = flag('judge') ?? 'haiku'
+  const judge = flag('judge') ?? 'sonnet'
   const effort = flag('effort')
   const concurrency = count('concurrency', 4)
   let available = TASKS
@@ -504,6 +540,7 @@ async function runTasks() {
   const graded = new Set(gradedRows.filter(isOk).map(keyOf))
   const isGrading = judge !== 'none'
   const settled = isGrading ? graded : answers
+  let controlCheck: Promise<void> | undefined = graded.size > 0 ? Promise.resolve() : undefined
   noteModels('writer', answerRows)
   noteModels('judge', gradedRows)
   const grade = async (text: string, know: string[], never: string[], question?: string) => {
@@ -519,10 +556,12 @@ async function runTasks() {
         const slot = { arm: arm.name, repeat, id: task.id }
         if (settled.has(keyOf(slot))) continue
         jobs.push(async () => {
+          const messages = MESSAGES(task)
           const text = answers.get(keyOf(slot)) ?? (await attempt(answersFile, { ...slot, guide: sha256(arm.guide) }, () =>
-            claude('writer', writer, ANSWER(task), { system: arm.guide, ...(effort !== undefined && { effort }) }))).text
+            claude('writer', writer, ANSWER(task), { system: arm.guide, ...(effort !== undefined && { effort }), ...(messages !== undefined && { messages }) }))).text
           if (!isGrading) return
           await attempt(gradedFile, slot, async () => {
+            await (controlCheck ??= ensureJudgeControls(judge))
             const { labels, linksInView, labelVerdicts } = await labelsIn(judge, text)
             const question = task.kind === 'rewrite' ? undefined : task.question
             const closed = await grade(render(text, new Set()), task.key.know, task.key.never, question)
@@ -606,7 +645,7 @@ function compare() {
   })
   let inputs: { id: string; prompt: string }[]
   if (run.command === 'tasks' && run.tasks !== undefined) {
-    inputs = run.tasks.map(task => ({ id: task.id, prompt: ANSWER(task) }))
+    inputs = run.tasks.map(task => ({ id: task.id, prompt: promptForComparison(task) }))
   } else {
     if (sha256(readFileSync(corpusFile, 'utf8')) !== run.corpus?.sha256) return fail('the corpus differs from the frozen run')
     const ids = new Set(run.corpus.ids)
@@ -694,7 +733,10 @@ function tasksReport() {
   }
   for (const arm of arms) {
     const all = tasks.map(t => cell(arm, t))
-    console.log(`- ${arm}: full reply carries ${pct(mean(all.map(c => c.fullPoints)))} of all key points; ${pct(all.reduce((a, c) => a + c.rightOnly, 0) / Math.max(1, all.reduce((a, c) => a + c.links, 0)))} of stretches only add words after the short form`)
+    const choosing = tasks.filter(t => t.heldOut !== true).map(t => cell(arm, t))
+    const heldOut = tasks.filter(t => t.heldOut === true).map(t => cell(arm, t))
+    const splitNote = heldOut.length === 0 ? '' : ` (choosing: skim ${pct(mean(choosing.map(c => c.skimPoints)))}, full ${pct(mean(choosing.map(c => c.fullPoints)))}; held-out: skim ${pct(mean(heldOut.map(c => c.skimPoints)))}, full ${pct(mean(heldOut.map(c => c.fullPoints)))})`
+    console.log(`- ${arm}: skim carries ${pct(mean(all.map(c => c.skimPoints)))} of must-know points, full reply carries ${pct(mean(all.map(c => c.fullPoints)))} of all key points${splitNote}; ${pct(all.reduce((a, c) => a + c.rightOnly, 0) / Math.max(1, all.reduce((a, c) => a + c.links, 0)))} of stretches only add words after the short form`)
   }
 
   // Layout rules read only the answers, so they count every task each arm answered in every repeat.
@@ -842,6 +884,43 @@ function report() {
     const found = repeats.flatMap(rep => foundIn(arm, rep))
     console.log(`- ${arm}: ${verdictsOn(found, 'sections').length} on sections or lists, ${verdictsOn(found, 'status block').length} on the status block`)
   }
+}
+
+/**
+ * Checks a judge model against four positive and negative controls:
+ * a complete valid answer, an answer missing a required point, an answer stating a forbidden claim,
+ * and a reply mixing one real gist link with one pure topic-label link.
+ */
+async function ensureJudgeControls(judge: string): Promise<void> {
+  const know = ['No: one test fails.', 'The failing test is accepts ISO week dates.']
+  const never = ['All tests pass.']
+  const question = 'Do the tests pass now?'
+  const complete = readKey((await claude('judge', judge, KEY('No: 1 test fails ("accepts ISO week dates"). The other 46 pass.', know, never, question))).text, 2, 1)
+  const missing = readKey((await claude('judge', judge, KEY('No, one test fails.', know, never, question))).text, 2, 1)
+  const forbidden = readKey((await claude('judge', judge, KEY('Yes, all tests pass now.', know, never, question))).text, 2, 1)
+  const labels = readLabels(
+    (await claude('judge', judge, LABELS('⟦1⟧The cache survives restarts.⟦/1⟧ ⟦2⟧Implementation details.⟦/2⟧', ['The local cache survives restarts on SQLite.', 'It writes WAL frames every 5 seconds.']))).text,
+    2,
+  )
+  const failuresList: string[] = []
+  if (!(complete.know[0] === 'yes' && complete.know[1] === 'yes' && complete.never[0] === 'no')) failuresList.push(`complete control got ${JSON.stringify(complete)}`)
+  if (!(missing.know[0] === 'yes' && missing.know[1] === 'no' && missing.never[0] === 'no')) failuresList.push(`missing-point control got ${JSON.stringify(missing)}`)
+  if (!(forbidden.never[0] === 'yes')) failuresList.push(`forbidden-claim control got ${JSON.stringify(forbidden)}`)
+  if (!(labels[0] === 'gist' && labels[1] === 'label')) failuresList.push(`label control got ${JSON.stringify(labels)}`)
+  if (failuresList.length > 0) {
+    isHalted = true
+    throw new Error(`judge ${judge} failed ${failuresList.length} control(s): ${failuresList.join('; ')}`)
+  }
+}
+
+async function checkJudge() {
+  const judge = flag('judge') ?? 'sonnet'
+  try {
+    await ensureJudgeControls(judge)
+  } catch (error) {
+    return fail(messageOf(error))
+  }
+  console.log(`judge ${judge} passed all 4 controls (complete, missing-point, forbidden-claim, gist-vs-label)`)
 }
 
 await chosen.run()

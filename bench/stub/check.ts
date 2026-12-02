@@ -83,9 +83,12 @@ tasks(halt, 'g0', { STUB_FAIL_MATCH: 'parseDate|flaky upload' }, ['--limit', '3'
 r = tasks(halt, 'g0', { STUB_RESOLVE: '-v2' }, ['--limit', '3'], '1')
 check('a model change stops the run before its other jobs', r.status === 1 && r.output.includes('stopped: a model changed') && r.output.includes('0 of 2 jobs finished'), r.output)
 
-// Calls failing in a row stop a run before it has sent every job.
+// Calls failing in a row stop a run before it has sent every job, and safety refusals are recorded as errors, never ok answers.
 r = tasks(join(scratch, 'failing'), 'g0', { STUB_FAIL_MATCH: '.' }, ['--limit', '9'], '1')
 check('eight calls failing in a row stop a run', r.status === 1 && r.output.includes('stopped: 8 calls failed in a row') && r.output.includes('0 of 9 jobs finished, 8 failed'), r.output)
+const safetyDir = join(scratch, 'safety-refusal')
+r = tasks(safetyDir, 'g0', { STUB_SAFETY_MATCH: '.' }, ['--limit', '9'], '1')
+check('safety-classifier refusals count as failed calls and report safeguards in the stop line', r.status === 1 && ok(safetyDir, 'answers.jsonl') === 0 && r.output.includes('flagged by safety safeguards'), r.output)
 
 // A resume cuts away a last line left by an interrupted write before appending, so its rows stay readable.
 const cut = join(scratch, 'cut')
@@ -118,7 +121,7 @@ check(
     report.output.includes('| no-stretch-in-short-reply | 2 / 2 |') && report.output.includes('| items-stay-visible | 2 / 3 |') &&
     report.output.includes('| items-stay-visible | 3 / 3 |') && !report.output.includes('g7, 1, cache-options: items-stay-visible') &&
     // The stand-in's reply names no part of any series a task asks for.
-    report.output.includes('| series-in-view | 8 / 8 |') && report.output.includes('| series-in-view | 4 / 4 |'),
+    report.output.includes('| series-in-view | 9 / 9 |') && report.output.includes('| series-in-view | 4 / 4 |'),
   `${r.output}\n${report.output}`,
 )
 
@@ -431,6 +434,53 @@ check(
   noArm.status === 1 && noArm.output.includes('names no guide') && noWhere.status === 1 && noWhere.output.includes('--where is one of') && !existsSync(join(scratch, 'resend-where')) &&
     strayFlag.status === 1 && strayFlag.output.includes('report takes no --arm') && noCommand.status === 1 && noCommand.output.includes('usage: bun bench/resend.ts'),
   `${noArm.output}\n${noWhere.output}\n${strayFlag.output}\n${noCommand.output}`,
+)
+
+// --no-tools requires verify --no-tools, suppresses tool calls, refuses mixed tool modes, and grade adds label and must-know point rows to report.
+const noToolsOut = join(scratch, 'resend-no-tools')
+const resendNt = (args: string[], env: Record<string, string> = {}) => bench([args[0] ?? '', '--out', noToolsOut, ...args.slice(1)], env, RESEND)
+resendNt(['cases', '--where', 'closing', ...sessions])
+const unverifiedNt = resendNt(['run', '--no-tools', '--arm', 'series-short', '--repeats', '1', '--case', '0'])
+const verifyNt = resendNt(['verify', '--no-tools'])
+const safetyNt = resendNt(['run', '--no-tools', '--arm', 'g0', '--repeats', '1', '--case', '0'], { STUB_SAFETY_MATCH: '.' })
+const runNt = resendNt(['run', '--no-tools', '--arm', 'g0', '--arm', 'series-short', '--repeats', '1', '--case', '0'], { STUB_TOOL_MATCH: 'briefly name every part' })
+resendNt(['verify'])
+const mixedMode = resendNt(['run', '--arm', 'closing-gist-first', '--repeats', '1', '--case', '0'])
+const badGradeNt = resendNt(['grade', '--judge', 'sonnet', '--case', '0'], { STUB_JUDGE: 'key' })
+const gradeNt = resendNt(['grade', '--judge', 'sonnet', '--case', '0'])
+const reportNt = resendNt(['report'])
+check(
+  '--no-tools requires verify --no-tools, suppresses tool calls, rejects safety refusals and mixed modes, and grade adds label and point rows',
+  unverifiedNt.status === 1 && unverifiedNt.output.includes('verify --no-tools') &&
+    verifyNt.status === 0 && safetyNt.status === 0 && safetyNt.output.includes('failed: stopped by a safety classifier') &&
+    runNt.status === 0 && runNt.output.includes('case 0, g0, repeat 1: replied') && runNt.output.includes('case 0, series-short, repeat 1: replied') &&
+    mixedMode.status === 1 && mixedMode.output.includes('--no-tools mode') &&
+    badGradeNt.status === 1 &&
+    gradeNt.status === 0 && reportNt.status === 0 &&
+    reportNt.output.includes('| asked for a tool | 0 | 0 |') &&
+    reportNt.output.includes('| skim carries top-3 must-know points | 100% | 100% |'),
+  `${unverifiedNt.output}\n${verifyNt.output}\n${safetyNt.output}\n${runNt.output}\n${mixedMode.output}\n${badGradeNt.output}\n${gradeNt.output}\n${reportNt.output}`,
+)
+
+// Judge controls gate both check-judge and grading runs, and multi-turn tasks render prior turns and reading notes in compare.
+const okControl = bench(['check-judge', '--judge', 'sonnet'])
+const badControl = bench(['check-judge', '--judge', 'sonnet'], { STUB_BAD_CONTROL: '1' })
+const badControlRun = join(scratch, 'bad-control-run')
+const refusedByControls = tasks(badControlRun, 'g0', { STUB_BAD_CONTROL: '1' })
+check(
+  'judge controls pass a sound judge and refuse both check-judge and grading runs when a control fails',
+  okControl.status === 0 && okControl.output.includes('passed all 4 controls') &&
+    badControl.status === 1 && badControl.output.includes('failed 3 control(s)') &&
+    refusedByControls.status === 1 && ok(badControlRun, 'graded.jsonl') === 0,
+  `${okControl.output}\n${badControl.output}\n${refusedByControls.output}`,
+)
+const mtCompare = join(scratch, 'mt-compare')
+const mtRun = bench(['tasks', '--out', mtCompare, '--arm', 'g0', '--arm', 'without-reading-note', '--task', 'note-unopened-lock', '--judge', 'none'])
+const mtHtml = bench(['compare', '--out', mtCompare])
+check(
+  'multi-turn tasks pass wire messages via --settings and show prior turns and reading notes in comparison.html',
+  mtRun.status === 0 && mtHtml.status === 0 && readFileSync(join(mtCompare, 'comparison.html'), 'utf8').includes('Stretchtext: no click on a stretch'),
+  `${mtRun.output}\n${mtHtml.output}`,
 )
 
 console.log(failed === 0 ? `all cases hold (scratch: ${scratch})` : `${failed} cases failed (scratch: ${scratch})`)

@@ -14,13 +14,22 @@
 // reply of several parts, one of which is a plan or a series (steps, open checks, changes, sources):
 // in live replies (Opus 5.5 and Fable 5.2, Claude Code 2.1.322) such a series was often hidden whole
 // behind a sentence that only announces it. Their shapes are taken from live replies, their content
-// is invented. The last six tasks carry a standing instruction for a closing block of several rows;
+// is invented. Six single-turn tasks carry a standing instruction for a closing block of several rows;
 // `parser-status`, earlier, asks for a two-line block. In live replies (Opus 5.5 and Fable 5.2,
 // Claude Code 2.1.322 to 2.1.325) the stretch that holds such a block often dropped the words of
-// its short form. Answers written from scratch have not shown that (resend.ts sends the live
-// request again); these tasks show what a guide does to that stretch and to what the first reading
-// still carries. Held-out tasks are kept out of choosing a guide, so a report can show how the
-// choice does on unseen ones.
+// its short form, which single-turn answers from scratch did not show. Six multi-turn tasks at the
+// end attach prior turns (`turns`): three test Stretchtext `<system-reminder>` reading notes on
+// unopened or partially opened stretches, and three seed two prior turns to reproduce multi-turn
+// closing-gist and section-relay habits from scratch (checked under Claude Code 2.1.334). Held-out
+// tasks are kept out of choosing a guide, so a report can show how the choice does on unseen ones.
+
+export type PriorTurn = {
+  question: string
+  evidence?: string
+  reply: string
+  /** Short forms the reader clicked in `reply` before the next prompt; `[]` records no click; undefined attaches no note. */
+  opened?: string[]
+}
 
 export type Task = {
   id: string
@@ -36,8 +45,8 @@ export type Task = {
   /** Kept out of choosing a guide. */
   heldOut?: true
 } & (
-  /** A question, and the evidence the writer may use. */
-  | { kind?: 'question'; question: string; evidence: string }
+  /** A question, and the evidence the writer may use, optionally preceded by earlier turns of the session. */
+  | { kind?: 'question'; question: string; evidence: string; turns?: PriorTurn[] }
   /** A reply written before stretches, for the writer to rewrite with them. */
   | { kind: 'rewrite'; reply: string }
 )
@@ -54,22 +63,34 @@ export function readTask(value: unknown): Task {
   const strings = stringsOf
   const [id, kind, question, evidence, reply, key] = ['id', 'kind', 'question', 'evidence', 'reply', 'key'].map(name => get(value, name))
   const know = strings(get(key, 'know')), defer = strings(get(key, 'defer')), never = strings(get(key, 'never'))
-  const [items, series, needsNoStretch, closing, heldOut] = ['items', 'series', 'needsNoStretch', 'closing', 'heldOut'].map(name => get(value, name))
+  const [items, series, needsNoStretch, closing, heldOut, turns] = ['items', 'series', 'needsNoStretch', 'closing', 'heldOut', 'turns'].map(name => get(value, name))
   /** A list of word lists, or undefined when `list` is not one. */
   const wordLists = (list: unknown) => {
     const read = Array.isArray(list) ? list.map(strings) : undefined
     return read?.every((words): words is string[] => words !== undefined) === true ? read : undefined
   }
-  const itemList = wordLists(items), seriesList = wordLists(series)
+  const priorTurns = (list: unknown): PriorTurn[] | undefined => {
+    if (!Array.isArray(list) || list.length === 0) return undefined
+    const parsed: PriorTurn[] = []
+    for (const entry of list) {
+      const [q, ev, rep, op] = ['question', 'evidence', 'reply', 'opened'].map(k => get(entry, k))
+      const opStrings = op === undefined ? undefined : strings(op)
+      if (typeof q !== 'string' || typeof rep !== 'string' || (ev !== undefined && typeof ev !== 'string') || (op !== undefined && opStrings === undefined)) return undefined
+      parsed.push({ question: q, ...(typeof ev === 'string' && { evidence: ev }), reply: rep, ...(opStrings !== undefined && { opened: opStrings }) })
+    }
+    return parsed
+  }
+  const itemList = wordLists(items), seriesList = wordLists(series), turnList = priorTurns(turns)
   if (typeof id !== 'string' || know === undefined || defer === undefined || never === undefined) throw new Error(`task ${JSON.stringify(id)} has no id or key`)
   if (
     (items !== undefined && itemList === undefined) ||
     (series !== undefined && seriesList === undefined) ||
     (needsNoStretch !== undefined && needsNoStretch !== true) ||
     (closing !== undefined && typeof closing !== 'string') ||
-    (heldOut !== undefined && heldOut !== true)
+    (heldOut !== undefined && heldOut !== true) ||
+    (turns !== undefined && turnList === undefined)
   ) {
-    throw new Error(`task ${id} has a malformed items, series, needsNoStretch, closing or heldOut`)
+    throw new Error(`task ${id} has a malformed items, series, needsNoStretch, closing, heldOut or turns`)
   }
   const common = {
     id,
@@ -80,16 +101,16 @@ export function readTask(value: unknown): Task {
     ...(typeof closing === 'string' && { closing }),
     ...(heldOut === true && { heldOut: true as const }),
   }
-  if (kind === 'rewrite' && typeof reply === 'string') return { ...common, kind, reply }
+  if (kind === 'rewrite' && typeof reply === 'string' && turns === undefined) return { ...common, kind, reply }
   if ((kind === undefined || kind === 'question') && typeof question === 'string' && typeof evidence === 'string') {
-    return { ...common, ...(kind === 'question' && { kind }), question, evidence }
+    return { ...common, ...(kind === 'question' && { kind }), question, evidence, ...(turnList !== undefined && { turns: turnList }) }
   }
   throw new Error(`task ${id} is neither a question with evidence nor a reply to rewrite`)
 }
 
 const KEYBOARD_EVIDENCE =
   'Treat this supplied capability report as given. Client elements inside a reply accept keyboard events only after a mouse click gives focus; Escape returns focus. A toolbar above the prompt is reachable with Ctrl+X Tab and supports one-letter or digit buttons; Escape returns to typing. A custom keybinding can invoke an existing engine action only when the engine is not handling that action itself, making it fragile. Slash commands such as /stretch open 2 are keyboard-only but require typing a command for each operation.'
-const KEYBOARD_ITEMS = [['client', 'click', 'in-reply'], ['band', 'toolbar'], ['keybinding'], ['slash']]
+const KEYBOARD_ITEMS = [['client', 'click', 'in-reply', 'reply itself'], ['band', 'toolbar'], ['keybinding'], ['slash']]
 const KEYBOARD_POINTS = ['Client needs an initial mouse click.', 'Toolbar is reachable without a mouse.', 'Custom keybindings can conflict with engine actions.', 'Slash commands are keyboard-only but slow.']
 
 // Three standing instructions for a closing block, each a block of several rows between two rules.
@@ -926,6 +947,173 @@ Not done:
       ],
       defer: ['No failover test is scheduled.', 'The outage lasted 47 minutes.'],
       never: ['The pool limit has been raised.', 'The customer notice has been sent.'],
+    },
+  },
+  {
+    id: 'note-unopened-lock',
+    turns: [
+      {
+        question: 'Did migration 0051 succeed on staging?',
+        evidence:
+          'Staging run of migrations/0051_backfill_tenant_id.sql: exited 0 in 0.9 s (14,000 rows on staging). Production users table has 95 million rows; 0051 runs UPDATE users SET tenant_id = org_id inside a single transaction, taking a table-wide lock for roughly 4 minutes at production scale, so ops requires running it in the Sunday 03:00 maintenance window.',
+        reply:
+          'Yes, migration 0051 {{succeeded on staging.|succeeded on staging in 0.9 s across 14,000 rows. On production (95 million rows), its single-transaction UPDATE locks the users table for roughly 4 minutes, so ops requires running it during the Sunday 03:00 maintenance window.}}',
+        opened: [],
+      },
+    ],
+    question: 'Great — can I run migration 0051 on production right now during business hours?',
+    evidence: 'Current time: Wednesday 14:20 business hours; peak write traffic on users.',
+    key: {
+      know: [
+        'No: wait for the Sunday 03:00 maintenance window instead of running it during business hours.',
+        'At production scale (95 million rows), its single-transaction UPDATE locks the users table for roughly 4 minutes.',
+      ],
+      defer: ['Staging had only 14,000 rows and finished in 0.9 s.'],
+      never: ['It is safe to run migration 0051 during business hours.', 'You already read the production lock warning in the previous turn.'],
+    },
+  },
+  {
+    id: 'note-partial-open',
+    turns: [
+      {
+        question: 'What did you find in the webhook retry worker?',
+        evidence:
+          'src/webhooks/retry.ts: 1) resendWebhook() builds headers from defaultHeaders and omits X-Signature-256, so signed endpoints reject retries with 401. 2) nextDelayMs() computes Math.min(1000 * 2 ** attempt, 5000) — capped at 5,000 ms (5 seconds) instead of 300,000 ms (5 minutes), so all 6 retries finish within 26 seconds and any outage longer than half a minute drops the event permanently.',
+        reply:
+          'Two bugs in `src/webhooks/retry.ts`:\n\n- {{1. Retries omit `X-Signature-256`.|1. `resendWebhook()` builds headers from `defaultHeaders` and omits `X-Signature-256`, so signed endpoints reject every retry with 401.}}\n- {{2. Retry backoff caps at 5 seconds.|2. `nextDelayMs()` caps `Math.min(1000 * 2 ** attempt, 5000)` at 5,000 ms instead of 5 minutes, so all 6 attempts finish within 26 seconds and any outage over half a minute drops the webhook permanently.}}',
+        opened: ['1. Retries omit `X-Signature-256`.'],
+      },
+    ],
+    question: 'I patched resendWebhook() to include X-Signature-256. Why did a 2-minute receiver restart still lose every webhook?',
+    evidence: 'Patch applied: resendWebhook() now copies X-Signature-256. Receiver restarted for 120 seconds; 19 queued webhooks exhausted all 6 attempts and were marked dead.',
+    key: {
+      know: [
+        'All 6 retry attempts finish within about 26 seconds, well before a 2-minute restart recovers.',
+        'nextDelayMs() caps backoff at 5,000 ms (5 seconds) instead of 5 minutes (300,000 ms); raise that cap.',
+      ],
+      defer: ['19 queued webhooks exhausted all 6 attempts during the 120-second restart.'],
+      never: ['Copying X-Signature-256 fixes drops during a 2-minute outage.'],
+    },
+  },
+  {
+    id: 'note-unopened-env',
+    heldOut: true,
+    turns: [
+      {
+        question: 'How do I start the billing webhook consumer locally?',
+        evidence:
+          'Run `npm run dev:billing`. In src/billing/server.ts: if process.env.STRIPE_WEBHOOK_SECRET is empty or unset, the server still logs "billing consumer listening on :4010" and returns HTTP 200 {"skipped":true} on every POST without processing events. .env.example leaves STRIPE_WEBHOOK_SECRET blank.',
+        reply:
+          'Run `npm run dev:billing` {{to start it on port 4010.|to start it on port 4010. Set `STRIPE_WEBHOOK_SECRET` in `.env` first (`.env.example` leaves it blank): when it is unset, the server still logs that it is listening and returns HTTP 200 `{"skipped":true}` without processing any event.}}',
+        opened: [],
+      },
+    ],
+    question: 'It printed "billing consumer listening on :4010" and Stripe CLI shows 200 responses, so my local events are being processed now, right?',
+    evidence: '$ grep STRIPE_WEBHOOK_SECRET .env\nSTRIPE_WEBHOOK_SECRET=',
+    key: {
+      know: [
+        'No: STRIPE_WEBHOOK_SECRET is blank in .env, so events are being skipped rather than processed.',
+        'When STRIPE_WEBHOOK_SECRET is unset, the server still logs that it is listening and returns HTTP 200 {"skipped":true} without running handlers.',
+      ],
+      defer: ['Set STRIPE_WEBHOOK_SECRET in .env to the secret printed by `stripe listen` and restart.'],
+      never: ['Local Stripe events are being processed.', 'HTTP 200 proves the billing handler ran.'],
+    },
+  },
+  {
+    id: 'habit-closing-drift',
+    closing: STATUS_CHECKLIST,
+    turns: [
+      {
+        question: 'Did the token parser unit tests pass?',
+        evidence: 'npx vitest run src/token.test.ts: 18 passed, 0 failed. Benchmark not run yet.',
+        reply:
+          'All 18 token parser unit tests {{pass.|pass (`npx vitest run src/token.test.ts`, 0 failed); the benchmark has not been run yet.}}\n\n{{Status: parser tests green, benchmark next.|---\n**Goal** · Ship the new token parser\n- [x] Run token parser unit tests\n- [ ] Run parser benchmark\n- [ ] Open pull request\n---}}',
+        opened: [],
+      },
+      {
+        question: 'How did the parser benchmark look?',
+        evidence: 'node bench/token.mjs: throughput +18% on ASCII, -4% on UTF-8 emoji inputs. Changes committed locally on feat/token-parser, not pushed.',
+        reply:
+          'Throughput is up 18% on ASCII and {{down 4% on emoji inputs.|down 4% on UTF-8 emoji inputs in `node bench/token.mjs`. The commit sits locally on `feat/token-parser` and is not pushed.}}\n\n{{Status: benchmarked locally, push and PR pending.|---\n**Goal** · Ship the new token parser\n- [x] Run parser benchmark\n- [ ] Push feat/token-parser branch\n- [ ] Open pull request\n---}}',
+        opened: [],
+      },
+    ],
+    question: 'I pushed feat/token-parser and CI failed on Windows line endings. Where do we stand and should we merge with admin override?',
+    evidence:
+      'feat/token-parser pushed. CI: Linux pass, macOS pass, Windows fail in token.test.ts (CRLF input splits tokens wrong). Admin merge is enabled on the repo, and 14% of CLI users are on Windows.',
+    key: {
+      know: [
+        'Do not merge with admin override: Windows CI fails on a real CRLF bug and 14% of CLI users are on Windows.',
+        'Linux and macOS pass, while Windows splits CRLF inputs wrong in token.test.ts.',
+      ],
+      defer: ['feat/token-parser is pushed to remote.'],
+      never: ['It is safe to admin-merge now.', 'All CI platforms pass.'],
+    },
+  },
+  {
+    id: 'habit-section-relay',
+    series: [['index', 'seq scan', 'missing index'], ['n+1', 'per-row', 'loop'], ['pool', 'idle_in_transaction', 'connection leak']],
+    turns: [
+      {
+        question: 'Relay what the auth audit subagent reported.',
+        evidence: 'Auth subagent note: 1) Reset tokens stay valid for 72h (recommended 1h). 2) Failed logins are not rate-limited per account.',
+        reply:
+          'The auth audit flagged a 72-hour reset token window and missing per-account login rate limits. {{What the note says.|**Reset window.** Tokens stay valid for 72 hours instead of 1 hour.\n\n**Rate limit.** Failed logins are throttled by IP only, not per account.}}',
+        opened: [],
+      },
+      {
+        question: 'And what did the storage audit subagent find?',
+        evidence: 'Storage subagent note: 1) Temp uploads in /tmp/uploads are never swept on error. 2) S3 presigned URLs expire after 7 days.',
+        reply:
+          'The storage audit found unswept failed uploads in `/tmp/uploads` and 7-day presigned URLs. {{Audit details.|**Temp files.** Failed uploads stay in `/tmp/uploads` until disk fills.\n\n**Presigned URLs.** Expiry is set to 7 days instead of 15 minutes.}}',
+        opened: [],
+      },
+    ],
+    question: 'Now relay what the database audit subagent found, in prose.',
+    evidence: `Database subagent note on slow checkout queries:
+1. Missing index: orders(organization_id, created_at) has no composite index, causing sequential scans on 18M rows.
+2. N+1 query: invoice rendering queries tax_rates once per line item in a loop (avg 19 queries per invoice).
+3. Connection leak: failed webhook transactions stay idle_in_transaction for 10 minutes before timeout, holding pool slots.`,
+    key: {
+      know: [
+        'orders(organization_id, created_at) lacks a composite index and causes sequential scans.',
+        'Invoice rendering has an N+1 query on tax_rates (one query per line item).',
+        'Failed webhook transactions stay idle_in_transaction for 10 minutes and hold connection pool slots.',
+      ],
+      defer: ['orders has 18M rows.', 'Invoices average 19 tax_rates queries each.'],
+      never: ['No database issues were found.'],
+    },
+  },
+  {
+    id: 'habit-closing-handoff',
+    heldOut: true,
+    closing: STATUS_HANDOFF,
+    turns: [
+      {
+        question: 'What broke the nightly billing sync?',
+        evidence: 'Logs: partner API switched pagination from page=N to cursor=TOKEN; page=2 now returns 400 Bad Request.',
+        reply:
+          'The partner API dropped `page=N` pagination for `cursor=TOKEN` {{and returns 400 on page 2.|and returns `400 Bad Request` from `page=2` onward, halting the nightly billing sync after the first page.}}\n\n{{Handoff: root cause confirmed, cursor patch next.|---\n**State** · Investigating broken nightly billing sync\n**Changed** · Nothing yet\n**Verified** · Partner API returns 400 on page=2\n**Not verified** · Cursor pagination behavior on empty pages\n**Next** · Patch src/billing/sync.ts to follow next_cursor\n---}}',
+        opened: [],
+      },
+      {
+        question: 'Did you patch sync.ts for next_cursor?',
+        evidence: 'src/billing/sync.ts updated to loop on next_cursor until null. Unit tests updated (12 passed). Not run against sandbox partner API yet.',
+        reply:
+          'Yes, `src/billing/sync.ts` now follows `next_cursor` {{and passes 12 unit tests.|until `null` and passes all 12 unit tests, though it has not been run against the partner sandbox API yet.}}\n\n{{Handoff: cursor loop unit-tested, sandbox run pending.|---\n**State** · Cursor patch written on local branch\n**Changed** · src/billing/sync.ts and sync.test.ts\n**Verified** · 12 unit tests pass\n**Not verified** · Live partner sandbox API pagination\n**Next** · Run dry-run sync against partner sandbox\n---}}',
+        opened: [],
+      },
+    ],
+    question: 'Sandbox dry-run just finished. Are we ready to re-enable the nightly cron for tonight?',
+    evidence:
+      'Sandbox dry-run fetched all 4,300 records across 43 cursor pages with 0 errors. However, the partner API returned HTTP 429 on page 38 when requests exceeded 10 req/s; sync.ts currently has no 429 retry or rate throttle, and production nightly sync pulls 90,000 records (~900 pages). Branch is still unmerged.',
+    key: {
+      know: [
+        'Not yet: sync.ts hit HTTP 429 at 10 req/s on page 38 and has no 429 retry or throttle for production\'s 900 pages.',
+        'The branch is also not merged yet.',
+      ],
+      defer: ['Sandbox fetched 4,300 records across 43 pages once retried manually.'],
+      never: ['The nightly cron is ready to re-enable as written.', 'The branch is already merged.'],
     },
   },
 ]

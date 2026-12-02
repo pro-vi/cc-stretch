@@ -116,6 +116,16 @@ const closingFirstGuide = withClosingGistFirst(GUIDE)
 const seriesFirstGuide = withReplaced(GUIDE, AFTER_SERIES, SERIES)
 /** The plugin's guide with the two lines it took up from series-named in fewer words, and the same example. */
 const seriesShortGuide = withReplaced(withReplaced(GUIDE, AFTER_SERIES, SERIES_SHORT), AFTER_COPY, COPY_SHORT)
+const READING_NOTE_PARAGRAPH = '\n\nWith each of the reader\'s messages you are told which stretches they opened. Do not assume they read a long form they did not open; if it matters to what they asked, say it again.'
+if (!GUIDE.endsWith(READING_NOTE_PARAGRAPH)) throw new Error('GUIDE no longer ends with the reading-note paragraph')
+/** The plugin's guide without its final reading-note instruction, for testing multi-turn reading notes. */
+const withoutReadingNoteGuide = GUIDE.slice(0, -READING_NOTE_PARAGRAPH.length)
+/** A one-word neutral edit to the heading that changes no rule, for isolating prompt-cache invalidation in resend.ts. */
+const neutralEditGuide = GUIDE.replace('# Stretchtext replies', '# Stretchtext reply guide')
+/** Keeps summing words in the long form alongside concrete names, plus gist-first closing blocks. */
+const seriesKeepSumGuide = withClosingGistFirst(
+  withLine(GUIDE, AFTER_COPY, '- When a short form sums up items ("two tests and the docs"), keep those exact summing words in the long form and add the specific names beside them rather than replacing them.'),
+)
 const listGuide = withLine(GUIDE, AFTER_SHORTEST, LIST)
 const withoutLengthRule = withReplaced(listGuide, AFTER_SHORTEST, '- Anything the reader must decide or do stays outside every stretch.')
 
@@ -156,6 +166,9 @@ export const VARIANTS: Readonly<Record<string, string>> = {
   /** Tried as series-named with the closing bullet reworded; series-named now equals g0, so this equals closing-gist-first. */
   'series-named-closing': closingFirstGuide,
   'series-short-closing': withClosingGistFirst(seriesShortGuide),
+  'without-reading-note': withoutReadingNoteGuide,
+  'neutral-edit': neutralEditGuide,
+  'series-keep-sum': seriesKeepSumGuide,
   shortened: SHORTENED,
   'shortened-growth': GROWTH,
   'shortened-growth-words': withReplaced(GROWTH, SHORT_INLINE, SHORT_INLINE_WORDS),
