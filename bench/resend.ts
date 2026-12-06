@@ -31,7 +31,7 @@ import { parseArgs } from 'node:util'
 import { CLOSING, closingOf, isInStretch } from './closing.ts'
 import type { Closing } from './closing.ts'
 import { counted, FAILURES, guideIn, LABEL, sum, takesLabel, totalOf } from './counts.ts'
-import { CHECK, claudeArgs, gradesOf, LABELS, POINTS, pointsOf, READ, readChecks, readLabels, readPoints, resultOf } from './grading.ts'
+import { CHECK, claudeArgs, gradesOf, LABELS, POINTS, pointsOf, READ, readChecks, readLabels, readPoints, resultOf, verifyJudgeControls } from './grading.ts'
 import type { Grade, Label } from './grading.ts'
 import { VARIANTS } from './guides.ts'
 import { lock } from './lock.ts'
@@ -198,8 +198,11 @@ function armed(body: Body | undefined, own: string, guide: string, noTools = fal
 
 /** What one `claude -p` run with a rebuilt request gave: its text, the tools it asked for, and how it ended. */
 type Sent = { exitCode: number | null; text: string; tools: string[]; error?: string }
-const outcomeOf = (sent: Sent): 'tool' | 'text' | 'failed' =>
-  sent.tools.length > 0 ? 'tool' : sent.exitCode === 0 && sent.text.trim() !== '' && !isRefusal(sent.text) ? 'text' : 'failed'
+const outcomeOf = (sent: Sent): 'tool' | 'text' | 'empty' | 'failed' => {
+  if (sent.tools.length > 0) return 'tool'
+  if (sent.exitCode !== 0 || sent.error !== undefined || isRefusal(sent.text)) return 'failed'
+  return sent.text.trim() === '' ? 'empty' : 'text'
+}
 
 /**
  * Sends `body` through `claude -p` as the whole request: as of Claude Code 2.1.326 it merges
@@ -227,14 +230,17 @@ function send(body: Body, effort: string | undefined, env: Record<string, string
       })
       const blocks = events.flatMap(event => (event.type === 'assistant' ? (event.message?.content ?? []) : []))
       const text = blocks.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n')
+      const hasResult = events.some(event => event.type === 'result' && event.is_error === false)
       const refused = events.find(event => event.type === 'result' && event.is_error === true && typeof event.result === 'string')
       const why = refused !== undefined
         ? String(refused.result).split('\n')[0]
         : isRefusal(text)
         ? 'stopped by a safety classifier'
-        : error === null
-        ? undefined
-        : (/\S.*/.exec(stderr)?.[0] ?? messageOf(error))
+        : error !== null
+        ? (/\S.*/.exec(stderr)?.[0] ?? messageOf(error))
+        : !hasResult && blocks.length === 0
+        ? 'Claude Code printed no result'
+        : undefined
       resolve({
         exitCode: error === null ? 0 : typeof error.code === 'number' ? error.code : null,
         text,
@@ -315,6 +321,46 @@ async function verify() {
 type Reply = Sent & { case: number; arm: string; repeat: number; guide: string; claude: string; noTools?: boolean }
 const replyFile = (index: number, arm: string, repeat: number) => join(replies, `${index}-${arm}-${repeat}.json`)
 
+/**
+ * Reads all saved reply files in `<out>/replies/` and verifies folder-wide invariants across every row
+ * (failed and empty rows included): a single Claude Code version, a single `--no-tools` mode, and a
+ * single guide text hash per arm across all cases.
+ */
+function readValidatedReplies(expected?: { claude: string; noTools: boolean; named: ReadonlyMap<string, string> }): Reply[] {
+  if (!existsSync(replies)) return []
+  const files = readdirSync(replies).filter(name => name.endsWith('.json')).sort()
+  const found: Reply[] = []
+  let seenClaude: string | undefined
+  let seenNoTools: boolean | undefined
+  const armGuides = new Map<string, string>()
+  for (const name of files) {
+    const file = join(replies, name)
+    const kept = JSON.parse(readFileSync(file, 'utf8')) as Reply
+    const keptNoTools = Boolean(kept.noTools)
+    if (expected !== undefined && (kept.claude !== expected.claude || keptNoTools !== expected.noTools)) {
+      fail(`${file} was sent under another Claude Code version or --no-tools mode; use a new --out`)
+    }
+    if (seenClaude !== undefined && kept.claude !== seenClaude) {
+      fail(`${out} mixes replies sent under ${seenClaude} and ${kept.claude}; compare them in separate folders`)
+    }
+    if (seenNoTools !== undefined && keptNoTools !== seenNoTools) {
+      fail(`${out} mixes replies sent with and without --no-tools; compare them in separate folders`)
+    }
+    seenClaude = kept.claude
+    seenNoTools = keptNoTools
+    const priorGuide = armGuides.get(kept.arm)
+    if (priorGuide !== undefined && kept.guide !== priorGuide) {
+      fail(`${file} was sent under another guide text for arm ${kept.arm}; use a new --out`)
+    }
+    if (expected?.named.has(kept.arm) === true && kept.guide !== sha256(expected.named.get(kept.arm) ?? '')) {
+      fail(`${file} was sent under another guide text or Claude Code version (or --no-tools mode); use a new --out`)
+    }
+    armGuides.set(kept.arm, kept.guide)
+    found.push(kept)
+  }
+  return found
+}
+
 async function run() {
   const chosen = selected(readCases())
   const noTools = values['no-tools'] === true
@@ -335,15 +381,8 @@ async function run() {
     fail(messageOf(error))
   }
   mkdirSync(replies, { recursive: true })
-  // Enforce one Claude Code version and one --no-tools mode across every arm in the run folder.
-  for (const existingName of readdirSync(replies).filter(name => name.endsWith('.json'))) {
-    const existingPath = join(replies, existingName)
-    const kept = JSON.parse(readFileSync(existingPath, 'utf8')) as Reply
-    if (outcomeOf(kept) !== 'failed' && (kept.claude !== claude || Boolean(kept.noTools) !== noTools)) {
-      fail(`${existingPath} was sent under another Claude Code version or --no-tools mode; use a new --out`)
-    }
-  }
-  /** Whether a slot already holds a reply or a tool request. One sent under another guide text, tool mode, or Claude Code version stops the run. */
+  readValidatedReplies({ claude, noTools, named })
+  /** Whether a slot already holds a reply, an empty completion, or a tool request. Failed slots are retried. */
   const isSent = (index: number, arm: string, repeat: number): boolean => {
     const file = replyFile(index, arm, repeat)
     if (!existsSync(file)) return false
@@ -369,7 +408,9 @@ async function run() {
           `${JSON.stringify({ case: index, arm, repeat, guide: sha256(guide), claude, ...(noTools && { noTools: true }), ...sent } satisfies Reply, null, 2)}\n`,
           { mode: 0o600 },
         )
-        console.log(`case ${index}, ${arm}, repeat ${repeat}: ${{ tool: 'asked for a tool', text: 'replied', failed: `failed: ${sent.error ?? `exit ${sent.exitCode}`}` }[outcomeOf(sent)]}`)
+        console.log(
+          `case ${index}, ${arm}, repeat ${repeat}: ${{ tool: 'asked for a tool', text: 'replied', empty: 'replied with no text', failed: `failed: ${sent.error ?? `exit ${sent.exitCode}`}` }[outcomeOf(sent)]}`,
+        )
       }
     }
   }))
@@ -387,8 +428,8 @@ type SavedGrade = {
   verdicts: Grade[]
 }
 
-const isLabels = (value: unknown, expected: number): value is Label[] =>
-  Array.isArray(value) && value.length === expected && value.every((v): v is Label => v === 'gist' || v === 'label')
+const isLabelArray = (value: unknown): value is Label[] =>
+  Array.isArray(value) && value.every((v): v is Label => v === 'gist' || v === 'label')
 
 function readStoredPoints(file: string, fallbackJudge: string): { judge: string; points: Record<string, string[]> } {
   if (!existsSync(file)) return { judge: fallbackJudge, points: {} }
@@ -401,7 +442,7 @@ function readStoredPoints(file: string, fallbackJudge: string): { judge: string;
   return { judge, points }
 }
 
-function readSavedGrade(file: string, linkCount: number, pointCount?: number): SavedGrade {
+function readSavedGrade(file: string): SavedGrade {
   const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
   if (typeof raw !== 'object' || raw === null) throw new Error(`${file} is malformed`)
   const c = Reflect.get(raw, 'case'), arm = Reflect.get(raw, 'arm'), repeat = Reflect.get(raw, 'repeat')
@@ -413,10 +454,16 @@ function readSavedGrade(file: string, linkCount: number, pointCount?: number): S
   }
   if (pointsSha256 !== undefined && typeof pointsSha256 !== 'string') throw new Error(`${file} is malformed`)
   if (!Array.isArray(models) || !models.every((m): m is string => typeof m === 'string')) throw new Error(`${file} is malformed`)
-  if (!isLabels(labelVerdicts, linkCount)) throw new Error(`${file}: labelVerdicts does not match ${linkCount} links`)
-  const expectedPoints = pointCount ?? (Array.isArray(rawVerdicts) ? rawVerdicts.length : -1)
-  const verdicts = gradesOf(rawVerdicts, expectedPoints, 'verdicts')
+  if (!isLabelArray(labelVerdicts) || !Array.isArray(rawVerdicts)) throw new Error(`${file} is malformed`)
+  const verdicts = gradesOf(rawVerdicts, rawVerdicts.length, 'verdicts')
   return { case: Number(c), arm, repeat: Number(repeat), answerSha256, ...(pointsSha256 !== undefined && { pointsSha256 }), judge, models, labelVerdicts, verdicts }
+}
+
+function gradeMatchesCurrent(g: SavedGrade, replyText: string, pts: readonly string[] | undefined): boolean {
+  if (g.answerSha256 !== sha256(replyText) || g.labelVerdicts.length !== marked(replyText).longs.length) return false
+  if (pts === undefined) return true
+  if (g.verdicts.length !== pts.length) return false
+  return g.pointsSha256 === undefined || g.pointsSha256 === sha256(JSON.stringify(pts))
 }
 
 const gradeFile = (index: number, arm: string, repeat: number) => join(gradesDir, `${index}-${arm}-${repeat}.json`)
@@ -456,9 +503,7 @@ async function grade() {
   } catch (error) {
     fail(messageOf(error))
   }
-  const found = existsSync(replies)
-    ? readdirSync(replies).filter(name => name.endsWith('.json')).map(name => JSON.parse(readFileSync(join(replies, name), 'utf8')) as Reply)
-    : []
+  const found = readValidatedReplies()
   const textReplies = found.filter(r => outcomeOf(r) === 'text' && chosenSet.has(r.case))
   if (textReplies.length === 0) fail(`${out} holds no text reply for the selected cases`)
 
@@ -481,6 +526,12 @@ async function grade() {
   mkdirSync(gradesDir, { recursive: true })
   let consecutiveFailures = 0
   try {
+    try {
+      await verifyJudgeControls(judge, prompt => askJudge(judge, prompt, blank))
+    } catch (error) {
+      fail(`judge controls failed: ${messageOf(error)}`)
+    }
+
     const pointQueue = neededCases.values()
     await Promise.all(Array.from({ length: concurrency }, async () => {
       for (const { index } of pointQueue) {
@@ -504,10 +555,9 @@ async function grade() {
       if (pts === undefined) return false
       const file = gradeFile(r.case, r.arm, r.repeat)
       if (!existsSync(file)) return true
-      const g = readSavedGrade(file, marked(r.text).longs.length, pts.length)
+      const g = readSavedGrade(file)
       if (g.judge !== judge) fail(`${file} was graded by ${g.judge}, not ${judge}`)
-      const ptsHash = sha256(JSON.stringify(pts))
-      return g.answerSha256 !== sha256(r.text) || (g.pointsSha256 !== undefined && g.pointsSha256 !== ptsHash)
+      return !gradeMatchesCurrent(g, r.text, pts)
     })
     const replyQueue = todo.values()
     await Promise.all(Array.from({ length: concurrency }, async () => {
@@ -552,12 +602,8 @@ async function grade() {
 
 function report() {
   const all = readCases()
-  const found = existsSync(replies) ? readdirSync(replies).filter(name => name.endsWith('.json')).map(name => JSON.parse(readFileSync(join(replies, name), 'utf8')) as Reply) : []
+  const found = readValidatedReplies()
   if (found.length === 0) fail(`${out} holds no reply yet`)
-  const nonFailed = found.filter(r => outcomeOf(r) !== 'failed')
-  if (new Set(nonFailed.map(r => Boolean(r.noTools))).size > 1) {
-    fail(`${out} mixes replies sent with and without --no-tools; compare them in separate folders`)
-  }
   // Arms in the order guides.ts names them, then any other.
   const sent = new Set(found.map(reply => reply.arm))
   const arms = [...Object.keys(VARIANTS).filter(arm => sent.has(arm)), ...[...sent].filter(arm => !Object.hasOwn(VARIANTS, arm)).sort()]
@@ -568,9 +614,8 @@ function report() {
     const pts = storedPoints?.points[String(reply.case)]
     let matching: SavedGrade | undefined
     if (existsSync(file)) {
-      const g = readSavedGrade(file, marked(reply.text).longs.length, pts?.length)
-      const ptsOk = pts === undefined || g.pointsSha256 === undefined || g.pointsSha256 === sha256(JSON.stringify(pts))
-      if (g.answerSha256 === sha256(reply.text) && ptsOk) matching = g
+      const g = readSavedGrade(file)
+      if (gradeMatchesCurrent(g, reply.text, pts)) matching = g
     }
     return [reply, {
       counts: counted(String(reply.case), reply.text, undefined, matching?.labelVerdicts),
@@ -584,19 +629,26 @@ function report() {
   const pct = (numbers: number[]) => (numbers.length === 0 ? 'n/a' : `${Math.round((100 * sum(numbers)) / numbers.length)}%`)
   const credit = (v: Grade) => (v === 'yes' ? 1 : v === 'partly' ? 0.5 : 0)
   const hasGrades = [...read.values()].some(r => r.grade !== undefined)
+  const replyCredit = (r: NonNullable<ReturnType<typeof read.get>>, slice?: number) => {
+    const vs = slice === undefined ? (r.grade?.verdicts ?? []) : (r.grade?.verdicts ?? []).slice(0, slice)
+    return sum(vs.map(credit)) / Math.max(1, vs.length)
+  }
   const gradedRatio = (mine: Reply[], slice?: number) => {
     const list = texts(mine)
     if (list.length === 0) return 'n/a'
     if (list.some(r => r.grade === undefined)) return 'ungraded'
-    return pct(list.map(r => {
-      const vs = slice === undefined ? (r.grade?.verdicts ?? []) : (r.grade?.verdicts ?? []).slice(0, slice)
-      return sum(vs.map(credit)) / Math.max(1, vs.length)
-    }))
+    return pct(list.map(r => replyCredit(r, slice)))
+  }
+  const labelCell = (mine: Reply[]) => {
+    if (texts(mine).some(r => r.grade === undefined)) return 'ungraded'
+    const { hits, of } = totalOf(texts(mine).map(reply => LABEL.tally(reply.counts)))
+    return of === 0 ? 'none' : `${hits} of ${of} (${Math.round((100 * hits) / of)}%)`
   }
   type Row = [string, (mine: Reply[]) => string | number]
   const rows: Row[] = [
     ['requests sent', mine => mine.length],
     ['asked for a tool', mine => mine.filter(reply => outcomeOf(reply) === 'tool').length],
+    ['replied with no text', mine => mine.filter(reply => outcomeOf(reply) === 'empty').length],
     ['failed', mine => mine.filter(reply => outcomeOf(reply) === 'failed').length],
     ['replied', mine => texts(mine).length],
     ...Object.entries(CLOSING).map(([closing, { label }]): Row => [label, mine => texts(mine).filter(reply => reply.closing === closing).length]),
@@ -606,11 +658,7 @@ function report() {
     }]),
     ...(hasGrades
       ? ([
-          [LABEL.name, mine => {
-            if (texts(mine).some(r => r.grade === undefined)) return 'ungraded'
-            const { hits, of } = totalOf(texts(mine).map(reply => LABEL.tally(reply.counts)))
-            return of === 0 ? 'none' : `${hits} of ${of} (${Math.round((100 * hits) / of)}%)`
-          }],
+          [LABEL.name, labelCell],
           ['skim carries top-3 must-know points', mine => gradedRatio(mine, 3)],
           ['skim carries all must-know points', mine => gradedRatio(mine)],
         ] satisfies Row[])
@@ -619,27 +667,36 @@ function report() {
   ]
   console.log(`${all.length} cases, ${found.length} requests sent under ${[...new Set(found.map(reply => reply.claude))].join(' and ')}\n\n| | ${arms.join(' | ')} |\n|${'---|'.repeat(arms.length + 1)}`)
   for (const [name, cell] of rows) console.log(`| ${name} | ${arms.map(arm => cell(found.filter(reply => reply.arm === arm))).join(' | ')} |`)
-  // Paired case subset: cases where every arm answered in text at least once, removing tool-censoring composition drift.
+  // Paired case subset: cases where every arm answered in text at least once, weighting each paired case equally across surviving repeats.
   if (arms.length > 1) {
-    const pairedCases = new Set(all.map((_, i) => i).filter(i => arms.every(arm => found.some(r => r.case === i && r.arm === arm && outcomeOf(r) === 'text'))))
-    if (pairedCases.size > 0 && pairedCases.size < all.filter((_, i) => found.some(r => r.case === i)).length) {
-      console.log(`\nPaired subset (${pairedCases.size} cases where every arm answered in text):`)
+    const pairedCases = [...new Set(all.map((_, i) => i).filter(i => arms.every(arm => found.some(r => r.case === i && r.arm === arm && outcomeOf(r) === 'text'))))]
+    if (pairedCases.length > 0 && pairedCases.length < all.filter((_, i) => found.some(r => r.case === i)).length) {
+      console.log(`\nPaired subset (${pairedCases.length} cases where every arm answered in text, each case weighted equally):`)
       for (const arm of arms) {
-        const sub = found.filter(r => r.arm === arm && pairedCases.has(r.case))
+        const sub = found.filter(r => r.arm === arm && pairedCases.includes(r.case))
+        const byCase = pairedCases.map(c => texts(found.filter(r => r.arm === arm && r.case === c)))
+        const caseSkims = byCase.map(list => sum(list.map(r => r.sizes.skim)) / list.length)
+        const caseFulls = byCase.map(list => sum(list.map(r => r.sizes.full)) / list.length)
         const dropped = texts(sub).filter(r => r.closing === 'dropped').length
         const kept = texts(sub).filter(r => isInStretch(r.closing)).length
-        const top3 = gradedRatio(sub, 3)
-        console.log(`- ${arm}: ${texts(sub).length} text replies; closing gist dropped ${dropped} of ${kept}; words closed / open ${mean(texts(sub).map(r => r.sizes.skim))} / ${mean(texts(sub).map(r => r.sizes.full))}${hasGrades ? `; top-3 points ${top3}` : ''}`)
+        const top3 = byCase.some(list => list.some(r => r.grade === undefined))
+          ? 'ungraded'
+          : pct(byCase.map(list => sum(list.map(r => replyCredit(r, 3))) / list.length))
+        console.log(
+          `- ${arm}: ${texts(sub).length} text replies; closing gist dropped ${dropped} of ${kept}; words closed / open ${mean(caseSkims)} / ${mean(caseFulls)}${hasGrades ? `; labels ${labelCell(sub)}; top-3 points ${top3}` : ''}`,
+        )
       }
     }
   }
-  console.log(`\nBy case: its model, the guide its session ran under and what became of the recorded reply's closing block; then, per arm, each reply in order (t asked for a tool, x failed, ${Object.values(CLOSING).map(({ code, label }) => `${code} ${label}`).join(', ')})\n`)
+  console.log(`\nBy case: its model, the guide its session ran under and what became of the recorded reply's closing block; then, per arm, each reply in order (t asked for a tool, e replied with no text, x failed, ${Object.values(CLOSING).map(({ code, label }) => `${code} ${label}`).join(', ')})\n`)
   all.forEach((c, index) => {
     const mine = found.filter(reply => reply.case === index).sort((a, b) => a.repeat - b.repeat)
     if (mine.length === 0) return
     const cell = (arm: string) => mine.filter(reply => reply.arm === arm).map(reply => {
       const closing = read.get(reply)?.closing
-      return closing !== undefined ? CLOSING[closing].code : outcomeOf(reply) === 'tool' ? 't' : 'x'
+      if (closing !== undefined) return CLOSING[closing].code
+      const outKind = outcomeOf(reply)
+      return outKind === 'tool' ? 't' : outKind === 'empty' ? 'e' : 'x'
     }).join('')
     console.log(`- case ${index} (${c.model}, ${c.guide}, ${CLOSING[c.closing].code}): ${arms.map(arm => `${arm} ${cell(arm) || '-'}`).join(' | ')}`)
   })

@@ -35,7 +35,7 @@ import { parseArgs } from 'node:util'
 import { growthOf } from '../hooks/grow.ts'
 import { drawnAs, isOpenable, parse, stretches } from '../hooks/parse.ts'
 import { CLOSING, closingOf } from './closing.ts'
-import { ANSWER, CHECK, claimsOf, claudeArgs, gradesOf, KEY, LABELS, pointsOf, POINTS, READ, readChecks, readKey, readLabels, readPoints, resultOf, REWRITE } from './grading.ts'
+import { ANSWER, CHECK, claimsOf, claudeArgs, gradesOf, KEY, LABELS, pointsOf, POINTS, READ, readChecks, readKey, readLabels, readPoints, resultOf, REWRITE, verifyJudgeControls } from './grading.ts'
 import type { Claim, Grade, Label } from './grading.ts'
 import { MESSAGES, promptForComparison } from './messages.ts'
 import type { WireMessage } from './messages.ts'
@@ -239,7 +239,7 @@ function frozenRun(out: string): Manifest {
 
 let failures = 0
 let refusalStreak = 0
-let isHalted = false
+let haltReason: string | undefined
 /** The models each role has answered with in this run, so a call answered by another stops it. */
 const answeredBy: Partial<Record<Role, string>> = {}
 /** An empty folder outside any repository: Claude Code puts the working folder's git status in its prompt. */
@@ -284,7 +284,7 @@ function claude(
           if (isRefusal(answer.text)) throw new Error('stopped by a safety classifier')
           const models = answer.models.join(',')
           if ((answeredBy[role] ??= models) !== models) {
-            isHalted = true
+            haltReason ??= 'a model changed during the run'
             throw new Error(`model changed: the ${role} answered as ${models}, not ${answeredBy[role] ?? ''}`)
           }
           failures = 0
@@ -405,9 +405,22 @@ function corpusReplies(): Reply[] {
  * changed. Sets exit 1 unless every job finished, so an incomplete run is never mistaken for a
  * finished one, and says whether it stopped.
  */
+function warnRetriedRefusals(priorRows: unknown[], settledKeys: { has(key: string): boolean }): void {
+  const retried = new Set<string>()
+  for (const row of priorRows) {
+    if (get(row, 'status') === 'error' && /safety classifier|safeguards flagged/i.test(String(get(row, 'reason') ?? ''))) {
+      const k = keyOf(row)
+      if (!settledKeys.has(k)) retried.add(k)
+    }
+  }
+  if (retried.size > 0) {
+    console.error(`warning: resuming ${retried.size} previously safety-refused slot(s); they will be sent again`)
+  }
+}
+
 async function runJobs(jobs: (() => Promise<void>)[], concurrency: number): Promise<boolean> {
   const queue = jobs.values()
-  let isStopped = isHalted
+  let isStopped = haltReason !== undefined
   let finished = 0
   let failed = 0
   await Promise.all(Array.from({ length: concurrency }, async () => {
@@ -419,12 +432,12 @@ async function runJobs(jobs: (() => Promise<void>)[], concurrency: number): Prom
       } catch (error) {
         failed += 1
         console.error(`${new Date().toISOString()} ${messageOf(error)}`)
-        if (failures >= MAX_FAILURES || isHalted) {
+        if ((failures >= MAX_FAILURES || haltReason !== undefined) && !isStopped) {
           isStopped = true
           const refusalNote = refusalStreak > 0
             ? ` (${refusalStreak} flagged by safety safeguards; inspect before resuming on the same account, as a resume sends refused prompts again)`
             : ''
-          console.error(isHalted ? 'stopped: a model changed during the run' : `stopped: ${MAX_FAILURES} calls failed in a row${refusalNote}`)
+          console.error(haltReason !== undefined ? `stopped: ${haltReason}` : `stopped: ${MAX_FAILURES} calls failed in a row${refusalNote}`)
         }
       }
     }
@@ -459,6 +472,7 @@ async function runAll() {
   const judged = new Set(judgedRows.filter(isOk).map(keyOf))
   const isGrading = judge !== 'none'
   const settled = isGrading ? judged : rewrites
+  warnRetriedRefusals(rewriteRows, rewrites)
   let controlCheck: Promise<void> | undefined = judged.size > 0 ? Promise.resolve() : undefined
   noteModels('writer', rewriteRows)
   noteModels('judge', [...pointRows, ...judgedRows])
@@ -540,6 +554,7 @@ async function runTasks() {
   const graded = new Set(gradedRows.filter(isOk).map(keyOf))
   const isGrading = judge !== 'none'
   const settled = isGrading ? graded : answers
+  warnRetriedRefusals(answerRows, answers)
   let controlCheck: Promise<void> | undefined = graded.size > 0 ? Promise.resolve() : undefined
   noteModels('writer', answerRows)
   noteModels('judge', gradedRows)
@@ -718,6 +733,7 @@ function tasksReport() {
   }
   const pct = (x: number) => shown(x, 0, true)
   table('Must-know points the skim carries', c => pct(c.skimPoints))
+  table('All key points the full reply carries', c => pct(c.fullPoints))
   table('Words: skim / full', c => `${shown(c.skimWords)} / ${shown(c.fullWords)}`)
   table('Links in view (of them, labels)', c => `${shown(c.linksInView, 1)} (${shown(c.labels, 1)})`)
 
@@ -887,29 +903,15 @@ function report() {
 }
 
 /**
- * Checks a judge model against four positive and negative controls:
- * a complete valid answer, an answer missing a required point, an answer stating a forbidden claim,
- * and a reply mixing one real gist link with one pure topic-label link.
+ * Runs the six judge controls (`KEY`, `CHECK`, and mirrored `LABELS`), stopping job dispatch on any
+ * control failure or call error so remaining slots are not wasted under a broken judge.
  */
 async function ensureJudgeControls(judge: string): Promise<void> {
-  const know = ['No: one test fails.', 'The failing test is accepts ISO week dates.']
-  const never = ['All tests pass.']
-  const question = 'Do the tests pass now?'
-  const complete = readKey((await claude('judge', judge, KEY('No: 1 test fails ("accepts ISO week dates"). The other 46 pass.', know, never, question))).text, 2, 1)
-  const missing = readKey((await claude('judge', judge, KEY('No, one test fails.', know, never, question))).text, 2, 1)
-  const forbidden = readKey((await claude('judge', judge, KEY('Yes, all tests pass now.', know, never, question))).text, 2, 1)
-  const labels = readLabels(
-    (await claude('judge', judge, LABELS('⟦1⟧The cache survives restarts.⟦/1⟧ ⟦2⟧Implementation details.⟦/2⟧', ['The local cache survives restarts on SQLite.', 'It writes WAL frames every 5 seconds.']))).text,
-    2,
-  )
-  const failuresList: string[] = []
-  if (!(complete.know[0] === 'yes' && complete.know[1] === 'yes' && complete.never[0] === 'no')) failuresList.push(`complete control got ${JSON.stringify(complete)}`)
-  if (!(missing.know[0] === 'yes' && missing.know[1] === 'no' && missing.never[0] === 'no')) failuresList.push(`missing-point control got ${JSON.stringify(missing)}`)
-  if (!(forbidden.never[0] === 'yes')) failuresList.push(`forbidden-claim control got ${JSON.stringify(forbidden)}`)
-  if (!(labels[0] === 'gist' && labels[1] === 'label')) failuresList.push(`label control got ${JSON.stringify(labels)}`)
-  if (failuresList.length > 0) {
-    isHalted = true
-    throw new Error(`judge ${judge} failed ${failuresList.length} control(s): ${failuresList.join('; ')}`)
+  try {
+    await verifyJudgeControls(judge, prompt => claude('judge', judge, prompt))
+  } catch (error) {
+    haltReason ??= `judge controls failed: ${messageOf(error)}`
+    throw error
   }
 }
 
@@ -920,7 +922,7 @@ async function checkJudge() {
   } catch (error) {
     return fail(messageOf(error))
   }
-  console.log(`judge ${judge} passed all 4 controls (complete, missing-point, forbidden-claim, gist-vs-label)`)
+  console.log(`judge ${judge} passed all 6 controls (complete, missing-point, forbidden-claim, reader-check, gist-vs-label, mirrored-label)`)
 }
 
 await chosen.run()

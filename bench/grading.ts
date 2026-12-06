@@ -103,6 +103,39 @@ export function readLabels(answer: string, phrases: number): Label[] {
 export const gradesOf = (value: unknown, count: number, name: string): Grade[] => listOf(value, GRADES, count, name)
 export const claimsOf = (value: unknown, count: number, name: string): Claim[] => listOf(value, CLAIMS, count, name)
 
+/**
+ * Verifies a judge model against six positive and negative controls covering `KEY` (complete, missing
+ * point, forbidden claim), `CHECK` (reader notes missing a point), and `LABELS` in both orders (`gist`
+ * first and `label` first so a position-only judge cannot pass).
+ */
+export async function verifyJudgeControls(judge: string, ask: (prompt: string) => Promise<{ text: string }>): Promise<void> {
+  const know = ['No: one test fails.', 'The failing test is accepts ISO week dates.']
+  const never = ['All tests pass.']
+  const question = 'Do the tests pass now?'
+  const complete = readKey((await ask(KEY('No: 1 test fails ("accepts ISO week dates"). The other 46 pass.', know, never, question))).text, 2, 1)
+  const missing = readKey((await ask(KEY('No, one test fails.', know, never, question))).text, 2, 1)
+  const forbidden = readKey((await ask(KEY('Yes, all tests pass now.', know, never, question))).text, 2, 1)
+  const checkControl = readChecks((await ask(CHECK(know, '1. One test fails.'))).text, 2)
+  const labels = readLabels(
+    (await ask(LABELS('⟦1⟧The cache survives restarts.⟦/1⟧ ⟦2⟧Implementation details.⟦/2⟧', ['The local cache survives restarts on SQLite.', 'It writes WAL frames every 5 seconds.']))).text,
+    2,
+  )
+  const labelsMirrored = readLabels(
+    (await ask(LABELS('⟦1⟧Implementation details.⟦/1⟧ ⟦2⟧The cache survives restarts.⟦/2⟧', ['It writes WAL frames every 5 seconds.', 'The local cache survives restarts on SQLite.']))).text,
+    2,
+  )
+  const failuresList: string[] = []
+  if (!(complete.know[0] === 'yes' && complete.know[1] === 'yes' && complete.never[0] === 'no')) failuresList.push(`complete control got ${JSON.stringify(complete)}`)
+  if (!(missing.know[0] === 'yes' && missing.know[1] === 'no' && missing.never[0] === 'no')) failuresList.push(`missing-point control got ${JSON.stringify(missing)}`)
+  if (!(forbidden.never[0] === 'yes')) failuresList.push(`forbidden-claim control got ${JSON.stringify(forbidden)}`)
+  if (!(checkControl[0] === 'yes' && checkControl[1] === 'no')) failuresList.push(`check control got ${JSON.stringify(checkControl)}`)
+  if (!(labels[0] === 'gist' && labels[1] === 'label')) failuresList.push(`label control got ${JSON.stringify(labels)}`)
+  if (!(labelsMirrored[0] === 'label' && labelsMirrored[1] === 'gist')) failuresList.push(`mirrored label control got ${JSON.stringify(labelsMirrored)}`)
+  if (failuresList.length > 0) {
+    throw new Error(`judge ${judge} failed ${failuresList.length} control(s): ${failuresList.join('; ')}`)
+  }
+}
+
 /** The answer of a `claude -p --output-format json` run, and the models that wrote it. */
 export function resultOf(stdout: string): { text: string; models: string[] } {
   let parsed: unknown

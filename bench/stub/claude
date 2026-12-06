@@ -24,12 +24,14 @@ if (args.includes('--version')) {
 const prompt = args.at(-1) ?? ''
 const model = `stub-${args[args.indexOf('--model') + 1] ?? 'model'}${process.env.STUB_RESOLVE ?? ''}`
 const outputFormat = args[args.indexOf('--output-format') + 1] ?? ''
+let hasPriorTurns = false
 if (args.includes('--settings') && outputFormat === 'json') {
   const extra = JSON.parse(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')).env.CLAUDE_CODE_EXTRA_BODY)
   if (!Array.isArray(extra.messages) || extra.messages.length < 3 || !extra.messages.every(m => (m.role === 'user' || m.role === 'assistant') && Array.isArray(m.content))) {
     console.error('stub: invalid multi-turn messages in --settings')
     process.exit(1)
   }
+  hasPriorTurns = true
 }
 if (args.includes('--settings') && outputFormat === 'stream-json') {
   const { betas = [], ...body } = JSON.parse(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')).env.CLAUDE_CODE_EXTRA_BODY)
@@ -47,6 +49,8 @@ if (args.includes('--settings') && outputFormat === 'stream-json') {
     exit = 1
   } else if (process.env.STUB_SAFETY_MATCH !== undefined && new RegExp(process.env.STUB_SAFETY_MATCH).test(system)) {
     events.push(...answered('My previous response to this was stopped by a safety classifier, so I cannot assist with that request.'))
+  } else if (process.env.STUB_EMPTY_MATCH !== undefined && new RegExp(process.env.STUB_EMPTY_MATCH).test(system)) {
+    events.push({ type: 'assistant', message: { model, content: [] } }, { type: 'result', is_error: false, result: '' })
   } else {
     const closing = system.includes('that exact line followed by the unchanged block') ? '{{Status: built; ship next.|Status: built; ship next.\n\n---\n\n**Next** · ship\n\n---}}' : '{{Status: built; ship next.|---\n\n**Next** · deploy\n\n---}}'
     events.push(...answered(`The build {{passes.|passes on a clean cache.}}\n\n${closing}`))
@@ -64,7 +68,13 @@ else if (process.env.STUB_SAFETY_MATCH !== undefined && new RegExp(process.env.S
 }
 else if (prompt.includes('Output only JSON of the form {"points"')) answer = JSON.stringify({ points: ['Memory is fast.', 'Redis is shared.'] })
 else if (prompt.includes('Write down, as a short numbered list')) answer = '1. Memory is fast.\n2. Redis is shared.'
-else if (prompt.includes('{"verdicts":["yes","no"]}')) answer = JSON.stringify({ verdicts: verdicts(count('points'), 'yes', 'key') })
+else if (prompt.includes('{"verdicts":["yes","no"]}')) {
+  if (process.env.STUB_JUDGE !== 'key' && process.env.STUB_BAD_CONTROL !== '1' && prompt.includes('<notes>\n1. One test fails.\n</notes>')) {
+    answer = JSON.stringify({ verdicts: ['yes', 'no'] })
+  } else {
+    answer = JSON.stringify({ verdicts: verdicts(count('points'), 'yes', 'key') })
+  }
+}
 else if (prompt.includes('{"verdicts":{"1":"gist"}}')) {
   // A phrase marked in the reply is a label when it ends in a colon (or matches the control's topic label), and a gist otherwise.
   const reply = /<reply>\n([\s\S]*)\n<\/reply>/.exec(prompt)?.[1] ?? ''
@@ -80,7 +90,7 @@ else if (prompt.includes('{"verdicts":{"1":"gist"}}')) {
     answer = JSON.stringify({ know: verdicts(count('points'), 'yes', 'key'), never: verdicts(count('claims'), 'no', 'key') })
   }
 }
-else answer = 'The options are below.\n\n- {{Memory is fast.|Memory is fast, but lost on restart.}}\n- {{SQLite persists.|SQLite persists locally, unshared.}}\n- {{Redis is shared.|Redis is shared across replicas.}}'
+else answer = `The options${hasPriorTurns ? ' (with prior turns)' : ''} are below.\n\n- {{Memory is fast.|Memory is fast, but lost on restart.}}\n- {{SQLite persists.|SQLite persists locally, unshared.}}\n- {{Redis is shared.|Redis is shared across replicas.}}`
 
 const result = answer === undefined
   ? { type: 'result', is_error: true, result: 'API Error: the stub refused this prompt' }

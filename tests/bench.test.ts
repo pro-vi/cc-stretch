@@ -8,7 +8,7 @@ import { growthOf } from '../hooks/grow.ts'
 import { parse } from '../hooks/parse.ts'
 import { adjudicate, hiddenIn, verdictsOf } from '../bench/rules.ts'
 import type { RuleId } from '../bench/rules.ts'
-import { readChecks, readKey, readLabels, readPoints, resultOf } from '../bench/grading.ts'
+import { readChecks, readKey, readLabels, readPoints, resultOf, verifyJudgeControls } from '../bench/grading.ts'
 import { differences, readManifest, rowsOf } from '../bench/manifest.ts'
 import { canonical, recordingOf, requestBehind } from '../bench/requests.ts'
 import { closingOf } from '../bench/closing.ts'
@@ -409,6 +409,25 @@ describe('run manifests and judge answers', () => {
     expect(() => readLabels('{"verdicts":{"1":"gist","3":"label"}}', 2)).toThrow('phrase 2')
     expect(() => readPoints('{"points":[]}')).toThrow()
     expect(() => readChecks('no json here', 1)).toThrow('no JSON object')
+    // Position-only label judges and rubber-stamp CHECK judges fail verifyJudgeControls.
+    const positionOnlyJudge = async (prompt: string) => {
+      if (prompt.includes('{"verdicts":{"1":"gist"}}')) return { text: '{"verdicts":{"1":"gist","2":"label"}}' }
+      if (prompt.includes('{"verdicts":["yes","no"]}')) return { text: '{"verdicts":["yes","no"]}' }
+      if (prompt.includes('<text>\nNo, one test fails.\n</text>')) return { text: '{"know":["yes","no"],"never":["no"]}' }
+      if (prompt.includes('<text>\nYes, all tests pass now.\n</text>')) return { text: '{"know":["no","no"],"never":["yes"]}' }
+      return { text: '{"know":["yes","yes"],"never":["no"]}' }
+    }
+    await expect(verifyJudgeControls('pos-only', positionOnlyJudge)).rejects.toThrow('mirrored label control')
+    const rubberStampCheckJudge = async (prompt: string) => {
+      if (prompt.includes('{"verdicts":["yes","no"]}')) return { text: '{"verdicts":["yes","yes"]}' }
+      if (prompt.includes('{"verdicts":{"1":"gist"}}')) {
+        return { text: prompt.indexOf('Implementation details.') < prompt.indexOf('The cache survives restarts.') ? '{"verdicts":{"1":"label","2":"gist"}}' : '{"verdicts":{"1":"gist","2":"label"}}' }
+      }
+      if (prompt.includes('<text>\nNo, one test fails.\n</text>')) return { text: '{"know":["yes","no"],"never":["no"]}' }
+      if (prompt.includes('<text>\nYes, all tests pass now.\n</text>')) return { text: '{"know":["no","no"],"never":["yes"]}' }
+      return { text: '{"know":["yes","yes"],"never":["no"]}' }
+    }
+    await expect(verifyJudgeControls('rubber-check', rubberStampCheckJudge)).rejects.toThrow('check control')
   })
 
   test("Claude Code's answer is read with the models that wrote it", async () => {

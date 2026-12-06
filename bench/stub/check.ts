@@ -101,7 +101,13 @@ r = tasks(join(scratch, 'failing'), 'g0', { STUB_FAIL_MATCH: '.' }, ['--limit', 
 check('eight calls failing in a row stop a run', r.status === 1 && r.output.includes('stopped: 8 calls failed in a row') && r.output.includes('0 of 9 jobs finished, 8 failed'), r.output)
 const safetyDir = join(scratch, 'safety-refusal')
 r = tasks(safetyDir, 'g0', { STUB_SAFETY_MATCH: '.' }, ['--limit', '9'], '1')
-check('safety-classifier refusals count as failed calls and report safeguards in the stop line', r.status === 1 && ok(safetyDir, 'answers.jsonl') === 0 && r.output.includes('flagged by safety safeguards'), r.output)
+const safetyResume = tasks(safetyDir, 'g0', { STUB_SAFETY_MATCH: '.' }, ['--limit', '9'], '1')
+check(
+  'safety-classifier refusals count as failed calls, report safeguards in the stop line, and warn on resume before resending',
+  r.status === 1 && ok(safetyDir, 'answers.jsonl') === 0 && r.output.includes('flagged by safety safeguards') &&
+    safetyResume.status === 1 && safetyResume.output.includes('warning: resuming 8 previously safety-refused slot(s)'),
+  `${r.output}\n${safetyResume.output}`,
+)
 
 // A resume cuts away a last line left by an interrupted write before appending, so its rows stay readable.
 const cut = join(scratch, 'cut')
@@ -130,6 +136,8 @@ const report = bench(['tasks-report', '--out', every])
 check(
   'a report counts each layout rule per arm, held-out tasks apart',
   r.status === 0 && report.status === 0 &&
+    report.output.includes('Must-know points the skim carries') &&
+    report.output.includes('All key points the full reply carries') &&
     report.output.includes('Layout rules, tasks for choosing a guide') && report.output.includes('Layout rules, held-out tasks') &&
     report.output.includes('| no-stretch-in-short-reply | 2 / 2 |') && report.output.includes('| items-stay-visible | 2 / 3 |') &&
     report.output.includes('| items-stay-visible | 3 / 3 |') && !report.output.includes('g7, 1, cache-options: items-stay-visible') &&
@@ -557,43 +565,112 @@ resendNt(['cases', '--where', 'closing', ...sessions])
 const unverifiedNt = resendNt(['run', '--no-tools', '--arm', 'series-short', '--repeats', '1', '--case', '0'])
 const verifyNt = resendNt(['verify', '--no-tools'])
 const safetyNt = resendNt(['run', '--no-tools', '--arm', 'g0', '--repeats', '1', '--case', '0'], { STUB_SAFETY_MATCH: '.' })
-const runNt = resendNt(['run', '--no-tools', '--arm', 'g0', '--arm', 'series-short', '--repeats', '1', '--case', '0'], { STUB_TOOL_MATCH: 'briefly name every part' })
 resendNt(['verify'])
+const mixedAfterFailedOnly = resendNt(['run', '--arm', 'g0', '--repeats', '1', '--case', '0'])
+const runNt = resendNt(['run', '--no-tools', '--arm', 'g0', '--arm', 'series-short', '--repeats', '1', '--case', '0'], { STUB_TOOL_MATCH: 'briefly name every part' })
 const mixedMode = resendNt(['run', '--arm', 'closing-gist-first', '--repeats', '1', '--case', '0'])
+const armGuideSplit = resendNt(['run', '--no-tools', '--arm', 'g0', '--guide', `g0=${trialFile}`, '--repeats', '1', '--case', '1'])
+const badControlGradeNt = resendNt(['grade', '--judge', 'sonnet', '--case', '0'], { STUB_BAD_CONTROL: '1' })
 const badGradeNt = resendNt(['grade', '--judge', 'sonnet', '--case', '0'], { STUB_JUDGE: 'key' })
 const gradeNt = resendNt(['grade', '--judge', 'sonnet', '--case', '0'])
+// Mutate stored points for case 0 from 2 points to 3 points so saved grade has a stale point count, and verify grade re-grades cleanly instead of crashing.
+const mutatedPoints = JSON.parse(readFileSync(join(noToolsOut, 'points.json'), 'utf8')) as { judge: string; points: Record<string, string[]> }
+mutatedPoints.points['0'] = ['Memory is fast.', 'SQLite persists.', 'Redis is shared.']
+writeFileSync(join(noToolsOut, 'points.json'), `${JSON.stringify(mutatedPoints, null, 2)}\n`)
+const staleReportNt = resendNt(['report'])
+const regradeNt = resendNt(['grade', '--judge', 'sonnet', '--case', '0'])
 const reportNt = resendNt(['report'])
+// Empty exit-0 replies under --no-tools are recorded as 'empty', kept across resumes (not overwritten), and counted separately in report.
+const emptyNtOut = join(scratch, 'resend-empty-nt')
+const resendEmpty = (args: string[], env: Record<string, string> = {}) => bench([args[0] ?? '', '--out', emptyNtOut, ...args.slice(1)], env, RESEND)
+resendEmpty(['cases', '--where', 'closing', ...sessions])
+resendEmpty(['verify', '--no-tools'])
+const emptyFirst = resendEmpty(['run', '--no-tools', '--arm', 'g0', '--repeats', '1', '--case', '0'], { STUB_EMPTY_MATCH: '.' })
+const emptyResume = resendEmpty(['run', '--no-tools', '--arm', 'g0', '--repeats', '1', '--case', '0'])
+const emptyReport = resendEmpty(['report'])
 check(
-  '--no-tools requires verify --no-tools, suppresses tool calls, rejects safety refusals and mixed modes, and grade adds label and point rows',
+  '--no-tools requires verify --no-tools, guards failed/cross-case consistency, runs judge controls, re-grades stale point counts, and preserves empty replies',
   unverifiedNt.status === 1 && unverifiedNt.output.includes('verify --no-tools') &&
     verifyNt.status === 0 && safetyNt.status === 0 && safetyNt.output.includes('failed: stopped by a safety classifier') &&
+    mixedAfterFailedOnly.status === 1 && mixedAfterFailedOnly.output.includes('--no-tools mode') &&
     runNt.status === 0 && runNt.output.includes('case 0, g0, repeat 1: replied') && runNt.output.includes('case 0, series-short, repeat 1: replied') &&
     mixedMode.status === 1 && mixedMode.output.includes('--no-tools mode') &&
+    armGuideSplit.status === 1 && armGuideSplit.output.includes('another guide text') &&
+    badControlGradeNt.status === 1 && badControlGradeNt.output.includes('judge controls failed') && !existsSync(join(noToolsOut, 'grades', '0-g0-99.json')) &&
     badGradeNt.status === 1 &&
-    gradeNt.status === 0 && reportNt.status === 0 &&
+    gradeNt.status === 0 &&
+    staleReportNt.status === 0 && !staleReportNt.output.includes('skim carries top-3 must-know points') &&
+    regradeNt.status === 0 && regradeNt.output.includes('graded case 0, g0, repeat 1') &&
+    reportNt.status === 0 &&
     reportNt.output.includes('| asked for a tool | 0 | 0 |') &&
-    reportNt.output.includes('| skim carries top-3 must-know points | 100% | 100% |'),
-  `${unverifiedNt.output}\n${verifyNt.output}\n${safetyNt.output}\n${runNt.output}\n${mixedMode.output}\n${badGradeNt.output}\n${gradeNt.output}\n${reportNt.output}`,
+    reportNt.output.includes('| skim carries top-3 must-know points | 100% | 100% |') &&
+    emptyFirst.status === 0 && emptyFirst.output.includes('replied with no text') &&
+    emptyResume.status === 0 && !emptyResume.output.includes('case 0') &&
+    emptyReport.status === 0 && emptyReport.output.includes('| replied with no text | 1 |'),
+  `${unverifiedNt.output}\n${mixedAfterFailedOnly.output}\n${armGuideSplit.output}\n${badControlGradeNt.output}\n${staleReportNt.output}\n${regradeNt.output}\n${reportNt.output}\n${emptyFirst.output}\n${emptyResume.output}\n${emptyReport.output}`,
+)
+// Paired subset in resend report weights each paired case equally across uneven surviving repeats instead of pooling by reply count.
+const pairedWeightOut = join(scratch, 'resend-paired-weight')
+const sessionsThree = [
+  recorded('session-p0', [DROPPED]),
+  recorded('session-p1', [DROPPED]),
+  recorded('session-p2', [DROPPED]),
+]
+bench(['cases', '--out', pairedWeightOut, '--where', 'closing', ...sessionsThree], {}, RESEND)
+mkdirSync(join(pairedWeightOut, 'replies'), { recursive: true })
+const g0Hash = sha256(GUIDE)
+const ssHash = sha256(GUIDE.replace('- Stretches nest:', '- Stretches may nest:'))
+const tenSkim = 'One two three four five {{six seven eight nine ten.|six seven eight nine ten eleven twelve.}}'
+const fortySkim = `${Array.from({ length: 34 }, (_, i) => `w${i}`).join(' ')} {{thirty five thirty six thirty seven.|thirty five thirty six thirty seven thirty eight.}}`
+const writeResendReply = (c: number, arm: string, repeat: number, guide: string, text: string, tools: string[] = []) => {
+  writeFileSync(
+    join(pairedWeightOut, 'replies', `${c}-${arm}-${repeat}.json`),
+    JSON.stringify({ case: c, arm, repeat, guide, claude: '9.9.9 (Claude Code)', exitCode: tools.length > 0 ? 1 : 0, text, tools }, null, 2) + '\n',
+  )
+}
+// Case 0: g0 has 2 text replies (10 skim words each); Case 1: g0 has 1 text reply (40 skim words) + 1 tool call; Case 2: tool calls only (makes Paired subset < all cases).
+// Pooled skim mean for g0 would be (10 + 10 + 40) / 3 = 20; equal-case-weighted skim mean is (10 + 40) / 2 = 25.
+writeResendReply(0, 'g0', 1, g0Hash, tenSkim)
+writeResendReply(0, 'g0', 2, g0Hash, tenSkim)
+writeResendReply(1, 'g0', 1, g0Hash, fortySkim)
+writeResendReply(1, 'g0', 2, g0Hash, '', ['Bash'])
+writeResendReply(2, 'g0', 1, g0Hash, '', ['Bash'])
+writeResendReply(0, 'series-short', 1, ssHash, tenSkim)
+writeResendReply(1, 'series-short', 1, ssHash, tenSkim)
+writeResendReply(2, 'series-short', 1, ssHash, '', ['Bash'])
+const pairedWeightReport = bench(['report', '--out', pairedWeightOut], {}, RESEND)
+check(
+  'resend report weights each paired case equally across surviving repeats',
+  pairedWeightReport.status === 0 &&
+    pairedWeightReport.output.includes('Paired subset (2 cases where every arm answered in text, each case weighted equally):') &&
+    pairedWeightReport.output.includes('- g0: 3 text replies; closing gist dropped 0 of 0; words closed / open 25 /'),
+  pairedWeightReport.output,
 )
 
-// Judge controls gate both check-judge and grading runs, and multi-turn tasks render prior turns and reading notes in compare.
+// Judge controls gate check-judge and grading runs (including CHECK and mirrored LABELS, halting immediately on control error), and multi-turn tasks pass messages on the wire.
 const okControl = bench(['check-judge', '--judge', 'sonnet'])
 const badControl = bench(['check-judge', '--judge', 'sonnet'], { STUB_BAD_CONTROL: '1' })
 const badControlRun = join(scratch, 'bad-control-run')
-const refusedByControls = tasks(badControlRun, 'g0', { STUB_BAD_CONTROL: '1' })
+const refusedByControls = tasks(badControlRun, 'g0', { STUB_BAD_CONTROL: '1' }, ['--limit', '4'], '1')
+const thrownControlRun = join(scratch, 'thrown-control-run')
+const haltedOnThrownControl = tasks(thrownControlRun, 'g0', { STUB_FAIL_MATCH: 'Do the tests pass now\\?' }, ['--limit', '4'], '1')
 check(
-  'judge controls pass a sound judge and refuse both check-judge and grading runs when a control fails',
-  okControl.status === 0 && okControl.output.includes('passed all 4 controls') &&
-    badControl.status === 1 && badControl.output.includes('failed 3 control(s)') &&
-    refusedByControls.status === 1 && ok(badControlRun, 'graded.jsonl') === 0,
-  `${okControl.output}\n${badControl.output}\n${refusedByControls.output}`,
+  'judge controls pass all 6 controls on a sound judge, reject wrong verdicts, and stop immediately on control call errors',
+  okControl.status === 0 && okControl.output.includes('passed all 6 controls') &&
+    badControl.status === 1 && badControl.output.includes('failed 5 control(s)') &&
+    refusedByControls.status === 1 && ok(badControlRun, 'graded.jsonl') === 0 && refusedByControls.output.includes('stopped: judge controls failed') && refusedByControls.output.includes('0 of 4 jobs finished, 1 failed') &&
+    haltedOnThrownControl.status === 1 && ok(thrownControlRun, 'answers.jsonl') === 1 && haltedOnThrownControl.output.includes('stopped: judge controls failed') && haltedOnThrownControl.output.includes('0 of 4 jobs finished, 1 failed'),
+  `${okControl.output}\n${badControl.output}\n${refusedByControls.output}\n${haltedOnThrownControl.output}`,
 )
 const mtCompare = join(scratch, 'mt-compare')
 const mtRun = bench(['tasks', '--out', mtCompare, '--arm', 'g0', '--arm', 'without-reading-note', '--task', 'note-unopened-lock', '--judge', 'none'])
 const mtHtml = bench(['compare', '--out', mtCompare])
 check(
   'multi-turn tasks pass wire messages via --settings and show prior turns and reading notes in comparison.html',
-  mtRun.status === 0 && mtHtml.status === 0 && readFileSync(join(mtCompare, 'comparison.html'), 'utf8').includes('Stretchtext: no click on a stretch'),
+  mtRun.status === 0 &&
+    mtHtml.status === 0 &&
+    readFileSync(join(mtCompare, 'answers.jsonl'), 'utf8').includes('(with prior turns)') &&
+    readFileSync(join(mtCompare, 'comparison.html'), 'utf8').includes('Stretchtext: no click on a stretch'),
   `${mtRun.output}\n${mtHtml.output}`,
 )
 
