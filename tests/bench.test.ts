@@ -219,15 +219,46 @@ describe('live counts', () => {
     expect(differenceOf([], none)).toBe(undefined)
   })
 
-  test('verdictOf enforces session power on target and upper-bound non-inferiority on guardrails', async () => {
+  test('verdictOf enforces session power, zero-event bounds, order invariance, and underpowered guardrail reporting', async () => {
     const ksw = failureNamed("keeps-short-words, a closing block's stretch left out")
-    const base = Array.from({ length: 10 }, (_, i) => counted(`b${i}`, `${LONG} ${KEPT}`, undefined, ['label']))
-    const betterAndSafe = Array.from({ length: 10 }, (_, i) => counted(`c${i}`, `${LONG} ${KEPT}`, undefined, ['gist']))
-    const betterButDrops = Array.from({ length: 10 }, (_, i) => counted(`d${i}`, `${LONG} ${i < 4 ? REWORDED : KEPT}`, undefined, ['gist']))
-    expect(verdictOf(base, betterAndSafe, { target: LABEL, guards: [ksw], minSessions: 20, draws: 500 }).adopts).toBe(false)
-    expect(verdictOf(base, betterAndSafe, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.05, draws: 500 }).adopts).toBe(true)
-    const rejected = verdictOf(base, betterButDrops, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.05, draws: 500 })
-    expect([rejected.adopts, rejected.guards[0]?.status]).toEqual([false, 'fail'])
+    const under40 = failureNamed('a reply under 40 words holds a stretch')
+    const base60 = Array.from({ length: 60 }, (_, i) => counted(`b${String(i).padStart(2, '0')}`, `${LONG} ${KEPT}`, undefined, ['label']))
+    const safe60 = Array.from({ length: 60 }, (_, i) => counted(`c${String(i).padStart(2, '0')}`, `${LONG} ${KEPT}`, undefined, ['gist']))
+    // Fewer than minSessions on target does not adopt.
+    expect(verdictOf(base60.slice(0, 10), safe60.slice(0, 10), { target: LABEL, guards: [ksw], minSessions: 20, draws: 500 }).adopts).toBe(false)
+    // At 30 sessions, 0/30 vs 0/30 on a guardrail cannot rule out +5 points (exact zero-event bound ~9.5 pts).
+    const zero30 = verdictOf(base60.slice(0, 30), safe60.slice(0, 30), { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 500 })
+    expect([zero30.adopts, zero30.guards[0]?.status]).toEqual([false, 'underpowered'])
+    // At 60 sessions, 0/60 vs 0/60 bounds a zero-event guardrail below +5 points (~4.9 pts) and adopts;
+    // any rare guardrail below minSessions with no excess is named explicitly in reason.
+    const adopted60 = verdictOf(
+      [...base60, counted('b00', 'Short.')],
+      [...safe60, counted('c00', 'Short.'), counted('c01', 'Short.')],
+      { target: LABEL, guards: [ksw, under40], minSessions: 30, margin: 0.05, draws: 500 },
+    )
+    expect(adopted60.adopts).toBe(true)
+    expect(adopted60.reason).toContain('a reply under 40 words holds a stretch')
+    // An underpowered guardrail whose observed difference exceeds +margin blocks adoption.
+    const rareBroken = verdictOf(
+      [...base60, counted('b00', 'Short.')],
+      [...safe60, counted('c00', `Done. ${KEPT}`)],
+      { target: LABEL, guards: [ksw, under40], minSessions: 30, margin: 0.05, draws: 500 },
+    )
+    expect(rareBroken.adopts).toBe(false)
+    // A guardrail whose 95% interval spans zero (low = 0, high > +5 pts) fails non-inferiority,
+    // distinguishing high <= margin from the old low > 0 rule.
+    const base10 = base60.slice(0, 10)
+    const plusTwenty = Array.from({ length: 10 }, (_, i) => counted(`p${i}`, `${LONG} ${i < 2 ? REWORDED : KEPT}`, undefined, ['gist']))
+    const spanningZero = verdictOf(base10, plusTwenty, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.3, draws: 1000 })
+    expect(spanningZero.guards[0]?.low).toBe(0)
+    const rejectedSpanningZero = verdictOf(base10, plusTwenty, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.05, draws: 1000 })
+    expect([rejectedSpanningZero.adopts, rejectedSpanningZero.guards[0]?.status]).toEqual([false, 'fail'])
+    // Session encounter order does not alter talliesOf or verdictOf's seeded bootstrap interval.
+    const mixedBase = Array.from({ length: 12 }, (_, i) => counted(`s${String(i).padStart(2, '0')}`, `${LONG} ${i % 3 === 0 ? REWORDED : KEPT}`, undefined, [i % 2 === 0 ? 'label' : 'gist']))
+    const mixedCand = Array.from({ length: 12 }, (_, i) => counted(`t${String(i).padStart(2, '0')}`, `${LONG} ${i === 0 ? REWORDED : KEPT}`, undefined, ['gist']))
+    expect(verdictOf([...mixedBase].reverse(), [...mixedCand].reverse(), { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.3, draws: 1000 })).toEqual(
+      verdictOf(mixedBase, mixedCand, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.3, draws: 1000 }),
+    )
   })
 
   test('a recorded system prompt is named by the longest guide it holds, and one under the heading alone is unnamed', async () => {

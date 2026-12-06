@@ -131,7 +131,7 @@ export const LABEL: Failure = {
   tally: reply => (reply.labels === undefined ? { hits: 0, of: 0 } : { hits: reply.labels, of: reply.labelLinks }),
 }
 
-/** Each session's tally of `failure`, leaving out sessions with no place it can happen in. */
+/** Each session's tally of `failure`, sorted by session id and leaving out sessions with no place it can happen in. */
 export function talliesOf(replies: readonly Counted[], failure: Failure): Tally[] {
   const bySession = new Map<string, Tally>()
   for (const reply of replies) {
@@ -140,7 +140,7 @@ export function talliesOf(replies: readonly Counted[], failure: Failure): Tally[
     const tally = bySession.get(reply.session) ?? { hits: 0, of: 0 }
     bySession.set(reply.session, { hits: tally.hits + hits, of: tally.of + of })
   }
-  return [...bySession.values()]
+  return [...bySession.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, tally]) => tally)
 }
 
 export const sum = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0)
@@ -196,6 +196,7 @@ export type GuardCheck = {
   name: string
   status: 'pass' | 'fail' | 'underpowered'
   sessions: [base: number, candidate: number]
+  zeroEventHigh?: number
   difference?: number
   low?: number
   high?: number
@@ -212,7 +213,9 @@ export type TrialVerdict = {
  * Evaluates a candidate guide against `base` on a pre-specified `target` rate and `guards`:
  * - `target` passes only when both arms have at least `minSessions` sessions and the whole 95% interval lies below zero (`high < 0`).
  * - Each guard with at least `minSessions` sessions in both arms passes only when its upper 95% bound is at most `+margin` (`high <= margin`),
- *   testing non-inferiority rather than waiting for `low > 0` proved harm. Underpowered guards are reported, not treated as passing or failing.
+ *   using the exact 95% zero-event session upper bound (`1 - 0.05 ** (1 / n)`) whenever the candidate observed zero failures so a degenerate
+ *   `[0, 0]` bootstrap draw never claims `+margin` non-inferiority early.
+ * - Rare guards below `minSessions` fail if their observed difference exceeds `+margin`, and otherwise are named explicitly in `reason`.
  */
 export function verdictOf(
   baseReplies: readonly Counted[],
@@ -222,23 +225,58 @@ export function verdictOf(
   const minSessions = options.minSessions ?? 30
   const margin = options.margin ?? 0.05
   const draws = options.draws ?? 10_000
-  const check = (failure: Failure, bound: (high: number) => boolean): GuardCheck => {
+  const target: GuardCheck = (() => {
+    const base = talliesOf(baseReplies, options.target)
+    const candidate = talliesOf(candidateReplies, options.target)
+    const sessions: [number, number] = [base.length, candidate.length]
+    const d = differenceOf(base, candidate, draws)
+    if (base.length < minSessions || candidate.length < minSessions || d === undefined) {
+      return { name: options.target.name, status: 'underpowered', sessions, ...(d !== undefined && d) }
+    }
+    return { name: options.target.name, status: d.high < 0 ? 'pass' : 'fail', sessions, ...d }
+  })()
+  const guards = options.guards.filter(g => g.name !== options.target.name).map((failure): GuardCheck => {
     const base = talliesOf(baseReplies, failure)
     const candidate = talliesOf(candidateReplies, failure)
     const sessions: [number, number] = [base.length, candidate.length]
     const d = differenceOf(base, candidate, draws)
     if (base.length < minSessions || candidate.length < minSessions || d === undefined) {
+      if (d !== undefined && d.difference > margin) return { name: failure.name, status: 'fail', sessions, ...d }
       return { name: failure.name, status: 'underpowered', sessions, ...(d !== undefined && d) }
     }
-    return { name: failure.name, status: bound(d.high) ? 'pass' : 'fail', sessions, ...d }
-  }
-  const target = check(options.target, high => high < 0)
-  const guards = options.guards.filter(g => g.name !== options.target.name).map(g => check(g, high => high <= margin))
+    if (totalOf(candidate).hits === 0) {
+      const zeroEventHigh = 1 - 0.05 ** (1 / candidate.length) + d.high
+      if (zeroEventHigh > margin) {
+        return { name: failure.name, status: 'underpowered', sessions, ...d, high: Math.max(d.high, zeroEventHigh), zeroEventHigh }
+      }
+      return { name: failure.name, status: 'pass', sessions, ...d, high: Math.max(d.high, zeroEventHigh) }
+    }
+    return { name: failure.name, status: d.high <= margin ? 'pass' : 'fail', sessions, ...d }
+  })
   const broken = guards.filter(g => g.status === 'fail').map(g => g.name)
-  if (target.status === 'underpowered') return { adopts: false, reason: `target has fewer than ${minSessions} sessions per guide (${target.sessions[0]} and ${target.sessions[1]})`, target, guards }
-  if (target.status === 'fail') return { adopts: false, reason: 'target interval does not lie below zero', target, guards }
-  if (broken.length > 0) return { adopts: false, reason: `guardrail upper bound exceeds +${Math.round(100 * margin)} points: ${broken.join('; ')}`, target, guards }
-  return { adopts: true, reason: `target interval lies below zero and all powered guardrails stay at or below +${Math.round(100 * margin)} points`, target, guards }
+  const zeroUnderpowered = guards.filter(g => g.status === 'underpowered' && g.zeroEventHigh !== undefined)
+  const rareUnchecked = guards.filter(g => g.status === 'underpowered' && g.zeroEventHigh === undefined)
+  const uncheckedNote =
+    rareUnchecked.length === 0
+      ? ''
+      : `; unchecked (< ${minSessions} sessions): ${rareUnchecked.map(g => `${g.name} (${g.sessions[0]}/${g.sessions[1]})`).join(', ')}`
+  if (target.status === 'underpowered') {
+    return { adopts: false, reason: `target has fewer than ${minSessions} sessions per guide (${target.sessions[0]} and ${target.sessions[1]})${uncheckedNote}`, target, guards }
+  }
+  if (target.status === 'fail') return { adopts: false, reason: `target interval does not lie below zero${uncheckedNote}`, target, guards }
+  if (broken.length > 0) {
+    return { adopts: false, reason: `guardrail upper bound exceeds +${Math.round(100 * margin)} points: ${broken.join('; ')}${uncheckedNote}`, target, guards }
+  }
+  if (zeroUnderpowered.length > 0) {
+    const needed = margin >= 1 ? 1 : Math.ceil(Math.log(0.05) / Math.log(1 - margin))
+    return {
+      adopts: false,
+      reason: `zero-event guardrail needs at least ${needed} sessions (or wider --margin) to rule out +${Math.round(100 * margin)} points: ${zeroUnderpowered.map(g => `${g.name} (0 in ${g.sessions[1]} sessions)`).join('; ')}${uncheckedNote}`,
+      target,
+      guards,
+    }
+  }
+  return { adopts: true, reason: `target interval lies below zero and all powered guardrails stay at or below +${Math.round(100 * margin)} points${uncheckedNote}`, target, guards }
 }
 
 /**

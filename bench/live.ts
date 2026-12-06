@@ -371,10 +371,17 @@ for (const [model, byGuide] of models) {
       console.log(`- ${failure.name}: ${d === undefined ? 'nothing to compare' : `${points(d.difference)} (${points(d.low)} to ${points(d.high)})`}`)
     }
     if (targetFailure !== undefined) {
-      // Where both forms of keeps-short-words are present, guard on the non-closing-block form unless the plain one is the target.
-      const guards = failures.filter(f => !(f.name === 'keeps-short-words' && targetFailure.name !== 'keeps-short-words'))
-      const v = verdictOf(baseReplies, replies, { target: targetFailure, guards, minSessions, margin: marginPoints / 100 })
-      console.log(`\nVerdict (${guide} vs ${base}, min ${minSessions} sessions/guide, guardrail bound +${marginPoints} pts): ${v.adopts ? 'ADOPT' : 'KEEP BASE'} — ${v.reason}`)
+      const missingLabels = hasLabels
+        ? [...baseReplies, ...replies].filter(r => r.labelLinks > 0 && r.labels === undefined).length
+        : 0
+      if (missingLabels > 0) {
+        console.log(
+          `\nVerdict (${guide} vs ${base}, min ${minSessions} sessions/guide, guardrail bound +${marginPoints} pts): KEEP BASE — ${missingLabels} replies with a link in view have no saved label verdict (run with --judge first)`,
+        )
+      } else {
+        const v = verdictOf(baseReplies, replies, { target: targetFailure, guards: failures, minSessions, margin: marginPoints / 100 })
+        console.log(`\nVerdict (${guide} vs ${base}, min ${minSessions} sessions/guide, guardrail bound +${marginPoints} pts): ${v.adopts ? 'ADOPT' : 'KEEP BASE'} — ${v.reason}`)
+      }
     }
   }
 }

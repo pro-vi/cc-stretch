@@ -14,6 +14,7 @@ import { canonical } from '../requests.ts'
 const STUB = new URL('.', import.meta.url).pathname
 const AB = new URL('../ab.ts', import.meta.url).pathname
 const LIVE = new URL('../live.ts', import.meta.url).pathname
+const DEPTH = new URL('../depth.ts', import.meta.url).pathname
 const RESEND = new URL('../resend.ts', import.meta.url).pathname
 const scratch = mkdtempSync(join(tmpdir(), 'cc-stretch-bench-check-'))
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -398,6 +399,60 @@ check('without --judge the saved verdicts are counted, and --judge without --lab
 const unasked = join(scratch, 'unasked.jsonl')
 r = live(['--sessions', '--labels', unasked, '--judge', 'haiku', ...labelFiles], { STUB_FAIL_MATCH: '.' })
 check('with --sessions the judge is not asked', r.status === 0 && !r.output.includes('asking') && !existsSync(unasked) && r.output.includes('| a link in view is a label, by the judge | 1 |'), r.output)
+// A partial labels file (missing verdicts on eligible links) blocks any --target verdict instead of grading only judged replies,
+// and inclusive keeps-short-words stays an active guardrail when a closing-block stretch drops gist words.
+const partialVerdicts = join(scratch, 'partial-verdicts.jsonl')
+writeFileSync(partialVerdicts, readFileSync(verdictFile, 'utf8').split('\n').slice(0, 1).join('\n') + '\n')
+const partialTarget = live(['--guide', `candidate=${trialFile}`, '--labels', partialVerdicts, '--target', 'label', '--min-sessions', '1', ...labelFiles])
+check(
+  'missing label verdicts withhold --target adoption rather than computing on a partial subset',
+  partialTarget.status === 0 && partialTarget.output.includes('KEEP BASE — 2 replies with a link in view have no saved label verdict'),
+  partialTarget.output,
+)
+const closingDropDir = join(scratch, 'closing-drop-guard')
+mkdirSync(closingDropDir)
+const CLOSING_GIST_DROP = `${LONG} {{The build fails.|The build fails on a stale cache.}}\n\n{{Status: built today.|---\n\n**Next** · ship\n\n---}}`
+transcript(closingDropDir, 'base-1', GUIDE, [`${LONG} ${PLAN}`, `${LONG} ${PLAN}`], '2026-01-05')
+transcript(closingDropDir, 'cand-1', TRIAL, [CLOSING_GIST_DROP, CLOSING_GIST_DROP], '2026-01-05')
+const closingDropVerdicts = join(scratch, 'closing-drop-verdicts.jsonl')
+const closingDropRun = live([
+  '--guide', `candidate=${trialFile}`, '--labels', closingDropVerdicts, '--judge', 'haiku',
+  '--target', 'label', '--min-sessions', '1', '--margin', '50',
+  join(closingDropDir, 'base-1.jsonl'), join(closingDropDir, 'cand-1.jsonl'),
+])
+check(
+  'live --target keeps inclusive keeps-short-words as a guardrail so closing-block gist drops block adoption',
+  closingDropRun.status === 0 && closingDropRun.output.includes('KEEP BASE — guardrail upper bound exceeds +50 points: keeps-short-words'),
+  closingDropRun.output,
+)
+// Paired within-session depth eliminates Simpson's paradox across sessions with different baseline stretch rates.
+const depthDir = join(scratch, 'depth-simpson')
+mkdirSync(depthDir)
+function depthSession(name: string, turns: { text: string; tokens: number }[]) {
+  const rows: unknown[] = [{ type: 'api-request-shape', shapeHash: 's1', shape: { system: [{ type: 'text', text: GUIDE }] } }]
+  turns.forEach((t, i) => {
+    rows.push({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: `Q${i}` } })
+    rows.push({ type: 'api-request', id: `r${i}`, shapeHash: 's1', params: { model: 'claude-opus-5-5' } })
+    rows.push({ type: 'assistant', requestRef: `r${i}`, message: { role: 'assistant', content: [{ type: 'text', text: t.text }], usage: { input_tokens: t.tokens } } })
+  })
+  writeFileSync(join(depthDir, `${name}.jsonl`), rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+}
+depthSession('always-stretched', [
+  ...Array.from({ length: 10 }, () => ({ text: KEPT, tokens: 50_000 })),
+  { text: KEPT, tokens: 250_000 },
+])
+depthSession('never-stretched', [
+  { text: LONG, tokens: 50_000 },
+  ...Array.from({ length: 10 }, () => ({ text: LONG, tokens: 450_000 })),
+])
+const depthOut = bench([join(depthDir, 'always-stretched.jsonl'), join(depthDir, 'never-stretched.jsonl')], {}, DEPTH)
+check(
+  'depth.ts pairs deep buckets against each session\'s own under-100k rate instead of pooling across confounded sessions',
+  depthOut.status === 0 &&
+    depthOut.output.includes('200k to 400k: 1 sessions, under 100k 100% -> 200k to 400k 100% (mean within-session change 0 pts)') &&
+    depthOut.output.includes('400k and over: 1 sessions, under 100k 0% -> 400k and over 0% (mean within-session change 0 pts)'),
+  depthOut.output,
+)
 
 // Requests sent again: transcripts written here as Claude Code 2.1.325 records its requests, each
 // one's messages listed by hash as the tail added to the request before, under the digest of the
