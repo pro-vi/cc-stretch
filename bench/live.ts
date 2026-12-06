@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { GUIDE } from '../hooks/guide.ts'
-import { counted, countedIn, differenceOf, FAILURES, guideIn, LABEL, sum, takesLabel, talliesOf, totalOf, verdictOf } from './counts.ts'
+import { counted, countedIn, differenceOf, FAILURES, guideIn, isRecordedProductSession, LABEL, sum, takesLabel, talliesOf, totalOf, verdictOf } from './counts.ts'
 import type { Counted, CountedRow, Failure } from './counts.ts'
 import { claudeArgs, LABELS, readLabels, resultOf } from './grading.ts'
 import type { Label } from './grading.ts'
@@ -123,7 +123,7 @@ function questionOf(reply: string): Question | undefined {
 // The replies to count, in the order met, each with what the judge is asked about it where labels are counted.
 type Kept = { model: string; guide: string; begun: string; session: string; reply: string; opened?: ReadonlySet<string>; question?: Question }
 const kept: Kept[] = []
-const left = { unread: 0, unrecorded: 0, unguided: 0, early: 0, productTest: 0 }
+const left = { unread: 0, unrecorded: 0, unguided: 0, early: 0, recordedProduct: 0 }
 for (const path of paths) {
   let session: ReturnType<typeof sessionOf>
   try {
@@ -132,10 +132,7 @@ for (const path of paths) {
     left.unread += 1
     continue
   }
-  if ([...session.systems.values()].some(system => system.includes('product test'))) {
-    left.productTest += session.turns.length
-    continue
-  }
+  const isProductSession = isRecordedProductSession(session.systems.values())
   const guides = new Map([...session.systems].map(([hash, system]) => [hash, guideIn(system, named, GUIDE_HEADING)]))
   const begun = (session.turns[0]?.at ?? '').slice(0, 10)
   const isEarly = since !== undefined && begun < since
@@ -151,6 +148,10 @@ for (const path of paths) {
     }
     if (isEarly) {
       left.early += 1
+      continue
+    }
+    if (isProductSession) {
+      left.recordedProduct += 1
       continue
     }
     kept.push({ model: turn.model ?? 'unknown model', guide, begun, session: turn.session, reply: turn.reply, opened: turn.opened, question: labelsFile === undefined ? undefined : questionOf(turn.reply) })
@@ -303,7 +304,7 @@ const points = (rate: number) => `${rate > 0 ? '+' : ''}${Math.round(100 * rate)
 console.log(
   [
     `Live replies whose request carried a guide, in ${paths.length - left.unread} transcripts${left.unread > 0 ? ` (${left.unread} more could not be read)` : ''}${since === undefined ? '' : `, in sessions begun on ${since} or later`}.`,
-    `Left out: ${left.unrecorded} replies whose request is not recorded, ${left.unguided} whose request carried no guide${since === undefined ? '' : `, ${left.early} in sessions begun earlier`}${left.productTest === 0 ? '' : `, ${left.productTest} in product-test sessions`}.`,
+    `Left out: ${left.unrecorded} replies whose request is not recorded, ${left.unguided} whose request carried no guide${since === undefined ? '' : `, ${left.early} in sessions begun earlier`}${left.recordedProduct === 0 ? '' : `, ${left.recordedProduct} in recorded test or demo sessions`}.`,
     ...(elsewhere.length === 0 ? [] : [`Added from --counts, as counted where their transcripts are: ${elsewhere.length} replies in ${new Set(elsewhere.map(row => row.counted.session)).size} sessions.`]),
     ...(flags.sessions
       ? ['Under each guide: its replies and their sessions, then the sessions each rate can be taken over.']

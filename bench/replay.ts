@@ -11,6 +11,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { GUIDE } from '../hooks/guide.ts'
+import { isOpenable, parse, stretches } from '../hooks/parse.ts'
 import { claudeArgs, resultOf, REWRITE } from './grading.ts'
 import { isRefusal, measure, MIN_WORDS, recall, render, words } from './measure.ts'
 import { turnsOf } from './transcripts.ts'
@@ -107,7 +108,7 @@ if (slotsFile !== undefined) {
   for (const dir of dirs) {
     const project = dir.split('/').filter(Boolean).pop() ?? dir
     // Sorted before shuffling so filesystem entry order never alters a seeded sample.
-    const turns = readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort().flatMap(f => turnsOf(`${dir}/${f}`)).filter(t => words(t.reply) > 0)
+    const turns = readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort().flatMap(f => turnsOf(`${dir}/${f}`)).filter(t => words(t.reply) > 0 && !stretches(parse(t.reply)).some(isOpenable))
     const pick = random(seed)
     const shuffled = [...turns]
     for (let i = shuffled.length - 1; i > 0; i--) {
@@ -133,16 +134,17 @@ try {
       const item = planned[i]
       if (item === undefined) continue
       const { project, turn } = item
-      const original = words(turn.reply)
+      const plainOriginal = render(turn.reply, 'all')
+      const original = words(plainOriginal)
       const row = { source: 'replay', project, session: turn.session, turn: turn.index, original }
       if (original < MIN_WORDS) {
         outputs[i] = JSON.stringify({ ...row, skim: original, full: original, rewritten: false, recall: 1 })
         continue
       }
       try {
-        const text = await rewrite(turn.reply)
+        const text = await rewrite(plainOriginal)
         const m = measure(text)
-        outputs[i] = JSON.stringify({ ...row, ...m, rewritten: true, recall: recall(turn.reply, render(text, 'all')), text })
+        outputs[i] = JSON.stringify({ ...row, ...m, rewritten: true, recall: recall(plainOriginal, render(text, 'all')), text })
         consecutiveFailures = 0
       } catch (error) {
         consecutiveFailures += 1

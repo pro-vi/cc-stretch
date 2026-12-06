@@ -6,7 +6,7 @@
 import { closeSync, openSync, readSync } from 'node:fs'
 import { GUIDE } from '../hooks/guide.ts'
 import { openedFrom } from './measure.ts'
-import { shortsNamed } from './opened.ts'
+import { shortsNamed, stretchShortsOf } from './opened.ts'
 
 /** The guide's heading, which a system prompt holds when cc-stretch added the guide to it. */
 export const GUIDE_HEADING = GUIDE.slice(0, GUIDE.indexOf('\n'))
@@ -163,7 +163,7 @@ export function sessionOf(path: string): Session {
     const last = turns.at(-1)
     if (note.includes('Stretchtext:') && last !== undefined) {
       const text = JSON.parse(`"${/Stretchtext:[^"\\]*(?:\\.[^"\\]*)*/.exec(note)?.[0] ?? ''}"`) as string
-      last.opened = shortsNamed(last.reply, openedFrom(text))
+      last.opened = shortsNamed(last.reply, openedFrom(text, stretchShortsOf(last.reply)))
       continue
     }
     if (!current || row.type !== 'assistant') continue

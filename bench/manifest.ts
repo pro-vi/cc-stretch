@@ -24,7 +24,7 @@ export type Manifest = {
   claude: string
   /**
    * The SHA-256 of the code that decides what Claude is asked and shown, and which rewrites reach the
-   * judge: grading.ts, measure.ts and hooks/parse.ts. The runner itself is not in it.
+   * judge: grading.ts, measure.ts, messages.ts, hooks/layout.ts and hooks/parse.ts. The runner itself is not in it.
    */
   code: string
   revision: { commit: string; isDirty: boolean }

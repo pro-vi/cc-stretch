@@ -33,7 +33,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { growthOf } from '../hooks/grow.ts'
-import { drawnAs, parse, stretches } from '../hooks/parse.ts'
+import { drawnAs, isOpenable, parse, stretches } from '../hooks/parse.ts'
 import { CLOSING, closingOf } from './closing.ts'
 import { ANSWER, CHECK, claimsOf, claudeArgs, gradesOf, KEY, LABELS, pointsOf, POINTS, READ, readChecks, readKey, readLabels, readPoints, resultOf, REWRITE } from './grading.ts'
 import type { Claim, Grade, Label } from './grading.ts'
@@ -57,7 +57,7 @@ const REPO = new URL('..', import.meta.url).pathname
  * The code that decides what Claude is asked and shown, and which rewrites reach the judge: its
  * prompts and call flags, and the parser and drawing the skim comes from.
  */
-const ASKING_CODE = ['bench/grading.ts', 'bench/measure.ts', 'bench/messages.ts', 'hooks/parse.ts']
+const ASKING_CODE = ['bench/grading.ts', 'bench/measure.ts', 'bench/messages.ts', 'hooks/layout.ts', 'hooks/parse.ts']
 /** Calls failing in a row before the run stops: a spent usage limit or a lost login fails every call. */
 const MAX_FAILURES = 8
 
@@ -327,10 +327,10 @@ function shape(original: string, text: string) {
     if (short !== '' && draw(s.long ?? [], 'all').trim().toLowerCase().startsWith(`${short}:`)) colon += 1
   }
   return {
-    original: words(original),
+    original: words(render(original, 'all')),
     skim: words(render(text, new Set())),
     full: words(render(text, 'all')),
-    recall: recall(original, render(text, 'all')),
+    recall: recall(render(original, 'all'), render(text, 'all')),
     links: links.length,
     rightOnly,
     colon,
@@ -364,7 +364,7 @@ function corpus() {
   for (const dir of positionals) {
     const project = dir.split('/').filter(Boolean).pop() ?? dir
     const turns = readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort()
-      .flatMap(f => turnsOf(`${dir}/${f}`)).filter(t => words(t.reply) >= MIN_WORDS)
+      .flatMap(f => turnsOf(`${dir}/${f}`)).filter(t => words(t.reply) >= MIN_WORDS && !stretches(parse(t.reply)).some(isOpenable))
     let state = 7
     const random = () => ((state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32)
     for (let i = turns.length - 1; i > 0; i--) {

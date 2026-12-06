@@ -52,41 +52,75 @@ export const LONG_WORDS = 150
 /** A rewrite keeping less of the original's content words than this is broken (a refusal, a summary), not shorter, and is not judged. */
 export const VALID_RECALL = 0.9
 
-/** Whether `text` is a safety-filter refusal wrapped as a normal assistant reply (seen from Claude Code 2.1.304 on). */
+/**
+ * Whether `text` is a short safety-filter refusal wrapped as an assistant reply (seen from Claude Code
+ * 2.1.304 on), rather than substantive prose quoting the refusal wording.
+ */
 export function isRefusal(text: string): boolean {
-  return /stopped by a safety classifier|safeguards flagged this message/i.test(text)
+  return words(text) < MIN_WORDS && /stopped by a safety classifier|safeguards flagged this message/i.test(text)
 }
 
 const UNSPACED_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}]/u
+const CJK_NEGATION = /[不没無未非勿莫]/u
 const SEGMENTED_SCRIPT = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 const UNSPACED_ANY = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 const UNSPACED_RUN = new RegExp(`${UNSPACED_ANY.source}+`, 'gu')
+const ORDERED_TOKEN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}]|\p{N}+(?:[.:/]\p{N}+)*|[\p{L}\p{N}_'-]+/gu
 const WORD_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'word' })
 const SHORT_NEGATIONS = new Set(['no', 'not', 'nor', 'off'])
 
-/** Content units of `text` for recall: 4+-letter words, numbers, short negations, CJK characters, and segmented Southeast Asian words. */
-function recallUnits(text: string): Set<string> {
-  const lower = text.toLowerCase()
-  const units = new Set<string>()
-  if (UNSPACED_ANY.test(lower)) {
-    for (const ch of lower) if (UNSPACED_CHAR.test(ch)) units.add(ch)
-    if (SEGMENTED_SCRIPT.test(lower)) {
-      for (const seg of WORD_SEGMENTER.segment(lower)) {
-        if (seg.isWordLike && SEGMENTED_SCRIPT.test(seg.segment)) units.add(seg.segment)
-      }
+/** Length of the longest common subsequence of two ordered token lists. */
+function lcsLength(a: readonly string[], b: readonly string[]): number {
+  if (a.length === 0 || b.length === 0) return 0
+  let prev = new Uint32Array(b.length + 1)
+  let curr = new Uint32Array(b.length + 1)
+  for (let i = 0; i < a.length; i++) {
+    curr.fill(0)
+    const ai = a[i]
+    for (let j = 0; j < b.length; j++) {
+      curr[j + 1] = ai === b[j] ? (prev[j] ?? 0) + 1 : Math.max(prev[j + 1] ?? 0, curr[j] ?? 0)
     }
+    ;[prev, curr] = [curr, prev]
   }
-  const spaced = lower.replace(UNSPACED_RUN, ' ')
-  for (const token of spaced.match(/[\p{L}\p{N}_'-]+/gu) ?? []) {
-    if (token.length >= 4 || /\p{N}/u.test(token) || SHORT_NEGATIONS.has(token)) units.add(token)
-  }
-  return units
+  return prev[b.length] ?? 0
 }
 
-/** How many of the original's content words, numbers, short negations, and CJK characters the full rewrite still has. */
+/**
+ * Content units of `text` for recall: singleton words (4+-letter tokens, non-negation CJK characters,
+ * and segmented Southeast Asian words) plus ordered numbers and negations so dropped duplicate
+ * negations and swapped or altered numbers reduce recall.
+ */
+function recallParts(text: string): { units: Set<string>; critical: string[] } {
+  const lower = text.toLowerCase()
+  const units = new Set<string>()
+  const critical: string[] = []
+  if (SEGMENTED_SCRIPT.test(lower)) {
+    for (const seg of WORD_SEGMENTER.segment(lower)) {
+      if (seg.isWordLike && SEGMENTED_SCRIPT.test(seg.segment)) units.add(seg.segment)
+    }
+  }
+  const withoutSegmented = lower.replace(/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu, ' ')
+  for (const token of withoutSegmented.match(ORDERED_TOKEN) ?? []) {
+    if (UNSPACED_CHAR.test(token)) {
+      if (CJK_NEGATION.test(token)) critical.push(token)
+      else units.add(token)
+    } else if (/\p{N}/u.test(token) || SHORT_NEGATIONS.has(token)) {
+      critical.push(token)
+    } else if (token.length >= 4) {
+      units.add(token)
+    }
+  }
+  return { units, critical }
+}
+
+/** How many of the original's content words, CJK characters, and ordered numbers and negations the full rewrite keeps. */
 export function recall(original: string, full: string): number {
-  const before = recallUnits(original), after = recallUnits(full)
-  return before.size === 0 ? 1 : [...before].filter(w => after.has(w)).length / before.size
+  const before = recallParts(original), after = recallParts(full)
+  const total = before.units.size + before.critical.length
+  if (total === 0) return 1
+  const keptUnits = [...before.units].filter(w => after.units.has(w)).length
+  const keptCritical = lcsLength(before.critical, after.critical)
+  return (keptUnits + keptCritical) / total
 }
 
 /** Words a person reads: whitespace-separated tokens on spaced scripts, characters on CJK, and segmented words on Thai/Lao/Khmer/Myanmar. */
@@ -122,10 +156,35 @@ export function measure(reply: string, opened?: ReadonlySet<string>): Measure {
 /**
  * The reader's opened stretch names from a reading note (`hooks/register.tsx`): `opened "a", "b". They did not open "c".`
  * or `no click on a stretch of your last reply was recorded` (written as `opened no stretch` before 0.5.2).
- * `shortsNamed` in `bench/opened.ts` maps 0.5.2+ lead-in names for wordless links back to their short forms.
+ * Quotes inside a stretch name are unescaped in the note, so items split on `", "` rather than every `"`;
+ * when `knownNames` are given, names that themselves contain `", "` match whole before falling back to `", "`.
  */
-export function openedFrom(note: string): Set<string> {
+export function openedFrom(note: string, knownNames?: Iterable<string>): Set<string> {
   if (/opened no stretch|^Stretchtext: no click on a stretch/.test(note)) return new Set()
-  const part = /opened (.*?)(?:\. They did not open|\.$)/s.exec(note)?.[1] ?? ''
-  return new Set([...part.matchAll(/"([^"]*)"/g)].map(m => (m[1] ?? '').trim()))
+  const raw = /opened ("[\s\S]*?")(?:\. They did not open "[\s\S]*"\.$|\.$)/.exec(note)?.[1] ?? ''
+  if (raw.length < 2 || !raw.startsWith('"') || !raw.endsWith('"')) return new Set()
+  const known = knownNames === undefined ? [] : [...new Set([...knownNames].map(s => s.trim()))].sort((a, b) => b.length - a.length)
+  const found = new Set<string>()
+  let pos = 0
+  while (pos < raw.length) {
+    if (raw[pos] !== '"') break
+    const matched = known.find(c => {
+      const end = pos + 1 + c.length
+      return raw.startsWith(`"${c}"`, pos) && (end + 1 === raw.length || raw.startsWith(', "', end + 1))
+    })
+    if (matched !== undefined) {
+      found.add(matched)
+      pos += matched.length + 2
+      if (raw.startsWith(', ', pos)) pos += 2
+      continue
+    }
+    const sep = raw.indexOf('", "', pos + 1)
+    if (sep === -1) {
+      found.add(raw.slice(pos + 1, -1).trim())
+      break
+    }
+    found.add(raw.slice(pos + 1, sep).trim())
+    pos = sep + 3
+  }
+  return found
 }

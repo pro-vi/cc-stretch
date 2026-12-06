@@ -43,7 +43,19 @@ function check(name: string, holds: boolean, detail: string) {
 const fresh = join(scratch, 'fresh')
 let r = tasks(fresh)
 const ok = (out: string, file: string) => rowsIn(out, file).filter(row => row.status === 'ok').length
-check('a fresh run writes a manifest, two answers and two grades', r.status === 0 && ok(fresh, 'answers.jsonl') === 2 && ok(fresh, 'graded.jsonl') === 2, r.output)
+const expectedCodeHash = sha256(
+  ['bench/grading.ts', 'bench/measure.ts', 'bench/messages.ts', 'hooks/layout.ts', 'hooks/parse.ts']
+    .map(file => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'))
+    .join('\n'),
+)
+check(
+  'a fresh run writes a manifest (with hooks/layout.ts in its input code hash), two answers and two grades',
+  r.status === 0 &&
+    readManifest(readFileSync(join(fresh, 'manifest.json'), 'utf8')).code === expectedCodeHash &&
+    ok(fresh, 'answers.jsonl') === 2 &&
+    ok(fresh, 'graded.jsonl') === 2,
+  r.output,
+)
 
 // A resume with the same inputs has nothing left to do.
 const before = snapshot(fresh)
@@ -297,6 +309,53 @@ check(
 )
 r = live(['--guide', `candidate=${trialFile}`, '--since', '2026-01-02', ...liveFiles])
 check('live counts leave out a session begun before --since, the replies it wrote later too', r.status === 0 && r.output.includes('2 in sessions begun earlier') && r.output.includes('| replies, in sessions | 4, in 2 | 6, in 3 |'), r.output)
+// Recorded product-test and release-film demo sessions are left out of live counts, and --since filters early demo sessions before counting them as demo exclusions.
+const demoDir = join(scratch, 'live-demo')
+mkdirSync(demoDir)
+writeFileSync(
+  join(demoDir, 'demo-in-window.jsonl'),
+  [
+    JSON.stringify({ type: 'api-request-shape', shapeHash: 'shape-demo', shape: { system: [{ type: 'text', text: `This session is a recorded product demo for a general audience.\n\n${GUIDE}` }] } }),
+    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Demo?' } }),
+    JSON.stringify({ type: 'api-request', id: 'req-d1', shapeHash: 'shape-demo', params: { model: 'claude-opus-5-5' } }),
+    JSON.stringify({ type: 'assistant', requestRef: 'req-d1', timestamp: '2026-01-05T10:00:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: KEPT }], usage: { input_tokens: 10 } } }),
+  ].join('\n') + '\n',
+)
+writeFileSync(
+  join(demoDir, 'demo-early.jsonl'),
+  [
+    JSON.stringify({ type: 'api-request-shape', shapeHash: 'shape-demo', shape: { system: [{ type: 'text', text: `This session is a recorded product test.\n\n${GUIDE}` }] } }),
+    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Test?' } }),
+    JSON.stringify({ type: 'api-request', id: 'req-d0', shapeHash: 'shape-demo', params: { model: 'claude-opus-5-5' } }),
+    JSON.stringify({ type: 'assistant', requestRef: 'req-d0', timestamp: '2026-01-01T10:00:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: KEPT }], usage: { input_tokens: 10 } } }),
+  ].join('\n') + '\n',
+)
+const demoLive = live(['--guide', `candidate=${trialFile}`, '--since', '2026-01-02', ...liveFiles, join(demoDir, 'demo-in-window.jsonl'), join(demoDir, 'demo-early.jsonl')])
+check(
+  'live counts exclude both product-test and film-demo sessions, counting only in-window guided demo turns under that exclusion',
+  demoLive.status === 0 &&
+    demoLive.output.includes('3 in sessions begun earlier, 1 in recorded test or demo sessions') &&
+    demoLive.output.includes('| replies, in sessions | 4, in 2 | 6, in 3 |'),
+  demoLive.output,
+)
+const sampleProjDir = join(scratch, 'sample-proj')
+mkdirSync(sampleProjDir)
+writeFileSync(
+  join(sampleProjDir, 's1.jsonl'),
+  [
+    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Q1' } }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: KEPT }] } }),
+    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Q2' } }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: LONG }] } }),
+  ].join('\n') + '\n',
+)
+const sampledCorpusFile = join(scratch, 'sampled-corpus.jsonl')
+const sampledCorpus = bench(['corpus', '--corpus', sampledCorpusFile, '--per-project', '5', sampleProjDir])
+check(
+  'corpus sampling skips replies that already hold an openable stretch',
+  sampledCorpus.status === 0 && sampledCorpus.output.includes('froze 1 replies') && !readFileSync(sampledCorpusFile, 'utf8').includes('{{'),
+  sampledCorpus.output,
+)
 r = live(['--guide', `candidate=${trialFile}`, '--sessions', ...liveFiles])
 check('with --sessions, live counts print how many sessions each guide has and each rate can be taken over, and no rate', r.status === 0 && r.output.includes('| replies, in sessions | 6, in 3 | 6, in 3 |') && r.output.includes('| keeps-short-words | 3 | 3 |') && r.output.includes('| a reply under 40 words holds a stretch | 0 | 0 |') && r.output.includes('| a link in view is a label, by the judge | 3 | 3 |') && !r.output.includes('%'), r.output)
 r = live(liveFiles)

@@ -6,6 +6,11 @@ import type { Segment } from '../hooks/parse.ts'
 
 const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text)
 
+/** Trimmed short forms written in `reply`, so `openedFrom` can match names that themselves hold `", "`. */
+export function stretchShortsOf(reply: string): string[] {
+  return stretches(parse(reply)).map(stretch => stretch.short.trim())
+}
+
 /**
  * `names`, read from `reply`'s reading note, with the short form of each stretch with no words of its
  * own that one of them names. From cc-stretch 0.5.2 such a stretch, a lone period say, is named by its

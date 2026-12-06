@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { counted, countedIn, differenceOf, FAILURES, guideIn, LABEL, rateOf, talliesOf, verdictOf } from '../bench/counts.ts'
+import { counted, countedIn, differenceOf, FAILURES, guideIn, isRecordedProductSession, LABEL, rateOf, talliesOf, verdictOf } from '../bench/counts.ts'
 import { isRefusal, measure, openedFrom, recall, render, words } from '../bench/measure.ts'
 import { MESSAGES, promptForComparison, readingNoteFor } from '../bench/messages.ts'
 import { shortsNamed } from '../bench/opened.ts'
@@ -66,12 +66,30 @@ describe('benchmark measures', () => {
     expect(recall('排查发现网关重启会丢掉内存队列，今天必须修复。', '排查发现网关在凌晨重启时会丢掉内存重试队列，今天下班前必须修复。')).toBe(1)
     expect(recall('Tests passed: 0 failed, safe to ship now.', 'Tests passed: 9 failed, not safe to ship now.')).toBeLessThan(1)
     expect(recall('Do not run migration now.', 'Do run migration now.')).toBeLessThan(1)
+    expect(recall('Do not cache errors and do not retry requests.', 'Do not cache errors and do retry requests.')).toBeLessThan(1)
+    expect(recall('不缓存错误，也不重试请求。', '不缓存错误，也重试请求。')).toBeLessThan(1)
+    expect(recall('Timeout is 5 seconds, retries are 3.', 'Timeout is 3 seconds, retries are 5.')).toBeLessThan(1)
+    expect(recall('Timeout is 5 seconds, retries are 3.', 'Timeout is 5 whole seconds (5000 ms), retries are 3.')).toBe(1)
+    expect(recall('Checked on Claude Code 2.1.302.', 'Checked on Claude Code 1.2.302.')).toBeLessThan(1)
     expect(isRefusal('My previous response to this was stopped by a safety classifier, so I cannot help.')).toBe(true)
     expect(isRefusal('The build passes on all 47 unit tests.')).toBe(false)
+    expect(
+      isRefusal(
+        'In the saved run, three writer calls failed because a response was stopped by a safety classifier while rewriting long transcripts, and two more hit a timeout after fifteen minutes of waiting on the upstream endpoint, leaving fifty-five completed rows in the output folder for downstream grading.',
+      ),
+    ).toBe(false)
   })
 
   test('reads the opened stretches back from a reading note, and builds reading notes matching register.tsx', async () => {
     expect([...openedFrom('Stretchtext: since your last reply the reader opened "a b", "c". They did not open "d".')]).toEqual(['a b', 'c'])
+    expect([...openedFrom('Stretchtext: since your last reply the reader opened "Run "npm test" first.", "设置为 "关闭"。". They did not open "Other "item".". ' .trim())]).toEqual([
+      'Run "npm test" first.',
+      '设置为 "关闭"。',
+    ])
+    expect(
+      [...openedFrom('Stretchtext: since your last reply the reader opened "Say "hi", "bye" now.", "Next.". They did not open "Done.".', ['Say "hi", "bye" now.', 'Next.', 'Done.'])],
+    ).toEqual(['Say "hi", "bye" now.', 'Next.'])
+    expect([...openedFrom('Stretchtext: since your last reply the reader opened "".')]).toEqual([''])
     expect(openedFrom('Stretchtext: the reader opened no stretch of your last reply.').size).toBe(0)
     expect(openedFrom('Stretchtext: no click on a stretch of your last reply was recorded. The reader may have read only the short forms.').size).toBe(0)
     const sample = 'One {{first|first detail}} and {{second|second detail}}.'
@@ -80,10 +98,12 @@ describe('benchmark measures', () => {
     expect(readingNoteFor('It merged{{.|, and passed.}} Next {{step|step detail}}.', ['It merged.'])).toBe(
       'Stretchtext: since your last reply the reader opened "It merged.". They did not open "step".',
     )
+    expect(() => readingNoteFor(sample, ['typo'])).toThrow('no linkable stretch matches')
     expect(readingNoteFor(sample, [])).toContain('Stretchtext: no click on a stretch of your last reply was recorded.')
     expect(readingNoteFor(sample, undefined)).toBe(undefined)
+    for (const task of TASKS) if ('turns' in task && task.turns !== undefined) expect(() => MESSAGES(task)).not.toThrow()
     const noteTask = TASKS.find(t => t.id === 'note-unopened-lock')
-    if (noteTask !== undefined) expect(promptForComparison(noteTask)).toContain('<system-reminder>')
+    if (noteTask !== undefined) expect(promptForComparison(noteTask)).toContain('<system-reminder>\nprompt.submit hook additional context: Stretchtext:')
   })
 
   test('tells a long form that holds sections or the status block from one that holds neither', async () => {
@@ -217,6 +237,9 @@ describe('live counts', () => {
     expect(guideIn(around('# Guide\n\nWrite stretches.\n\nKeep the words.'), named, '# Guide')).toBe('candidate')
     expect(guideIn(around('# Guide\n\nAn older text.'), named, '# Guide')).toBe('unnamed')
     expect(guideIn('You are Claude Code.', named, '# Guide')).toBe(undefined)
+    expect(isRecordedProductSession(['You are Claude Code.\n\nThis session is a recorded product test.'])).toBe(true)
+    expect(isRecordedProductSession(['You are Claude Code.\n\nThis session is a recorded product demo for a general audience.'])).toBe(true)
+    expect(isRecordedProductSession(['You are Claude Code.\n\n# Stretchtext'])).toBe(false)
   })
 })
 
@@ -393,12 +416,14 @@ describe('tasks and guide variants', () => {
     if (multi === undefined) throw new Error('missing note-partial-open')
     const wire = MESSAGES(multi)
     expect(wire?.map(m => m.role)).toEqual(['user', 'assistant', 'user'])
-    expect(wire?.[2]?.content[0]?.text).toContain('<system-reminder>\nStretchtext: since your last reply the reader opened "1. Retries omit `X-Signature-256`.". They did not open "2. Retry backoff caps at 5 seconds.".\n</system-reminder>')
-    // `keyboard-rewrite`'s own wording ("The reply itself.") satisfies `items-stay-visible`.
+    expect(wire?.[2]?.content[0]?.text).toBe(
+      '<system-reminder>\nprompt.submit hook additional context: Stretchtext: since your last reply the reader opened "1. Retries omit `X-Signature-256`.". They did not open "2. Retry backoff caps at 5 seconds.".\n</system-reminder>\n',
+    )
+    // `keyboard-rewrite`'s own wording ("The reply itself.") satisfies `items-stay-visible` without naming "click" in the short form.
     const kb = TASKS.find(t => t.id === 'keyboard-rewrite')
     if (kb === undefined) throw new Error('missing keyboard-rewrite')
     const kbAnswer = [
-      '- {{The reply itself needs an initial mouse click.|The reply itself uses a Client element, which listens for keys only after a click.}}',
+      '- {{The reply itself needs pointer focus first.|The reply itself uses a Client element, which listens for keys only after pointer focus.}}',
       '- {{A toolbar above the prompt works without a mouse.|A toolbar above the prompt is focused with Ctrl+X Tab.}}',
       '- {{Custom keybindings are fragile.|Custom keybindings only fire when the engine does not handle the action.}}',
       '- {{Slash commands are slow.|Slash commands are keyboard-only but require typing each command.}}',

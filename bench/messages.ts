@@ -26,7 +26,12 @@ export function readingNoteFor(reply: string, openedNames?: readonly string[]): 
         .filter(isLinkable)
         .map(stretch => ({ stretch, opened: openedOf(stretch, names) }))
     })
-  if (written.length === 0) return undefined
+  if (written.length === 0) {
+    if (openedNames.length > 0) {
+      throw new Error(`readingNoteFor: reply holds no linkable stretch, cannot open ${JSON.stringify(openedNames[0])}`)
+    }
+    return undefined
+  }
   const opened: OpenedStretch[] = []
   for (const raw of openedNames) {
     const target = raw.trim()
@@ -35,6 +40,9 @@ export function readingNoteFor(reply: string, openedNames?: readonly string[]): 
       !opened.some(was => was.source === item.source && was.name === item.name),
     )
     if (match !== undefined) opened.push(match.opened)
+    else if (!written.some(({ stretch, opened: item }) => item.name === target || stretch.short.trim() === target)) {
+      throw new Error(`readingNoteFor: no linkable stretch matches ${JSON.stringify(target)}; available: ${written.map(w => JSON.stringify(w.opened.name)).join(', ')}`)
+    }
   }
   const unopened = written
     .map(w => w.opened)
@@ -57,7 +65,9 @@ export function MESSAGES(task: Task): WireMessage[] | undefined {
   const pushUser = (text: string) => {
     const content: { type: 'text'; text: string }[] = []
     if (pendingNote !== undefined) {
-      content.push({ type: 'text', text: `<system-reminder>\n${pendingNote}\n</system-reminder>` })
+      // As recorded in api-request-blob rows from Claude Code 2.1.318 to 2.1.334, prompt.submit context
+      // carries this hook prefix and a trailing newline inside the <system-reminder> block.
+      content.push({ type: 'text', text: `<system-reminder>\nprompt.submit hook additional context: ${pendingNote}\n</system-reminder>\n` })
       pendingNote = undefined
     }
     content.push({ type: 'text', text })
