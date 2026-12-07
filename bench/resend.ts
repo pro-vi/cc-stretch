@@ -669,8 +669,11 @@ function report() {
   for (const [name, cell] of rows) console.log(`| ${name} | ${arms.map(arm => cell(found.filter(reply => reply.arm === arm))).join(' | ')} |`)
   // Paired case subset: cases where every arm answered in text at least once, weighting each paired case equally across surviving repeats.
   if (arms.length > 1) {
+    const attemptedCount = all.filter((_, i) => found.some(r => r.case === i)).length
     const pairedCases = [...new Set(all.map((_, i) => i).filter(i => arms.every(arm => found.some(r => r.case === i && r.arm === arm && outcomeOf(r) === 'text'))))]
-    if (pairedCases.length > 0 && pairedCases.length < all.filter((_, i) => found.some(r => r.case === i)).length) {
+    const pairCounts = pairedCases.flatMap(c => arms.map(arm => texts(found.filter(r => r.arm === arm && r.case === c)).length))
+    const hasUnevenRepeats = new Set(pairCounts).size > 1
+    if (pairedCases.length > 0 && (pairedCases.length < attemptedCount || hasUnevenRepeats)) {
       console.log(`\nPaired subset (${pairedCases.length} cases where every arm answered in text, each case weighted equally):`)
       for (const arm of arms) {
         const sub = found.filter(r => r.arm === arm && pairedCases.includes(r.case))

@@ -620,12 +620,11 @@ check(
 )
 // Paired subset in resend report weights each paired case equally across uneven surviving repeats instead of pooling by reply count.
 const pairedWeightOut = join(scratch, 'resend-paired-weight')
-const sessionsThree = [
+const sessionsTwo = [
   recorded('session-p0', [DROPPED]),
   recorded('session-p1', [DROPPED]),
-  recorded('session-p2', [DROPPED]),
 ]
-bench(['cases', '--out', pairedWeightOut, '--where', 'closing', ...sessionsThree], {}, RESEND)
+bench(['cases', '--out', pairedWeightOut, '--where', 'closing', ...sessionsTwo], {}, RESEND)
 mkdirSync(join(pairedWeightOut, 'replies'), { recursive: true })
 const g0Hash = sha256(GUIDE)
 const ssHash = sha256(GUIDE.replace('- Stretches nest:', '- Stretches may nest:'))
@@ -637,16 +636,16 @@ const writeResendReply = (c: number, arm: string, repeat: number, guide: string,
     JSON.stringify({ case: c, arm, repeat, guide, claude: '9.9.9 (Claude Code)', exitCode: tools.length > 0 ? 1 : 0, text, tools }, null, 2) + '\n',
   )
 }
-// Case 0: g0 has 2 text replies (10 skim words each); Case 1: g0 has 1 text reply (40 skim words) + 1 tool call; Case 2: tool calls only (makes Paired subset < all cases).
-// Pooled skim mean for g0 would be (10 + 10 + 40) / 3 = 20; equal-case-weighted skim mean is (10 + 40) / 2 = 25.
+// Case 0: g0 has 2 text replies (10 skim words each); Case 1: g0 has 1 text reply (40 skim words) + 1 tool call (both attempted cases still have >= 1 text reply per arm).
+// Pooled skim mean for g0 is (10 + 10 + 40) / 3 = 20; equal-case-weighted Paired subset skim mean is (10 + 40) / 2 = 25.
 writeResendReply(0, 'g0', 1, g0Hash, tenSkim)
 writeResendReply(0, 'g0', 2, g0Hash, tenSkim)
 writeResendReply(1, 'g0', 1, g0Hash, fortySkim)
 writeResendReply(1, 'g0', 2, g0Hash, '', ['Bash'])
-writeResendReply(2, 'g0', 1, g0Hash, '', ['Bash'])
 writeResendReply(0, 'series-short', 1, ssHash, tenSkim)
+writeResendReply(0, 'series-short', 2, ssHash, tenSkim)
 writeResendReply(1, 'series-short', 1, ssHash, tenSkim)
-writeResendReply(2, 'series-short', 1, ssHash, '', ['Bash'])
+writeResendReply(1, 'series-short', 2, ssHash, tenSkim)
 const pairedWeightReport = bench(['report', '--out', pairedWeightOut], {}, RESEND)
 check(
   'resend report weights each paired case equally across surviving repeats',
@@ -723,6 +722,43 @@ check(
   'replay.ts flushes completed slots to stdout before later slow slots finish (surviving Ctrl-C)',
   killedReplay.stdout.trim().split('\n').filter(Boolean).length === 1 && killedReplay.stdout.includes('"turn":0'),
   `${killedReplay.stdout}\n${killedReplay.stderr}`,
+)
+
+const haltProj = join(streamProjects, 'proj-halt')
+mkdirSync(haltProj, { recursive: true })
+const haltLines: string[] = []
+const haltSlots: string[] = []
+for (let t = 0; t < 11; t++) {
+  const tag = t === 0 ? 'turn0.' : t <= 8 ? 'failturn.' : `tail${t}.`
+  haltLines.push(
+    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: `Q${t}?` } }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `${plain} ${plain} ${tag}` }] } }),
+  )
+  haltSlots.push(JSON.stringify({ project: 'proj-halt', session: 'haltsess', turn: t }))
+}
+writeFileSync(join(haltProj, 'haltsess.jsonl'), haltLines.join('\n') + '\n')
+const haltSlotsFile = join(scratch, 'halt-slots.jsonl')
+writeFileSync(haltSlotsFile, haltSlots.join('\n') + '\n')
+const haltedReplay = spawnSync(
+  'node',
+  [REPLAY, '--slots', haltSlotsFile, '--projects-root', streamProjects, '--concurrency', '2'],
+  {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${STUB}:${process.env.PATH ?? ''}`,
+      STUB_DELAY_MATCH: '\\bturn0\\.',
+      STUB_FAIL_MATCH: '\\bfailturn\\.',
+    },
+  },
+)
+check(
+  'replay.ts latches 8 consecutive failures and flushes in-flight earlier slots without stalling or running tail slots',
+  haltedReplay.status === 1 &&
+    (haltedReplay.stderr ?? '').includes('stopped: 8 calls failed in a row') &&
+    (haltedReplay.stdout ?? '').trim().split('\n').filter(Boolean).length === 1 &&
+    (haltedReplay.stdout ?? '').includes('"turn":0'),
+  `${haltedReplay.status}\n${haltedReplay.stdout}\n${haltedReplay.stderr}`,
 )
 
 const fullReplayRun = spawnSync(

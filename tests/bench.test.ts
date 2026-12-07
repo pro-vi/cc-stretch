@@ -259,6 +259,22 @@ describe('live counts', () => {
     expect(verdictOf([...mixedBase].reverse(), [...mixedCand].reverse(), { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.3, draws: 1000 })).toEqual(
       verdictOf(mixedBase, mixedCand, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.3, draws: 1000 }),
     )
+    // Monotonicity across 0 vs 1 failure on multi-reply sessions, and finite formatting under margin = 0.
+    const base30x2 = Array.from({ length: 30 }, (_, i) => `b${String(i).padStart(2, '0')}`).flatMap(s => [
+      counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
+      counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
+    ])
+    const zero30x2 = Array.from({ length: 30 }, (_, i) => `c${String(i).padStart(2, '0')}`).flatMap(s => [
+      counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
+      counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
+    ])
+    const one30x2 = zero30x2.map((r, idx) => (idx === 0 ? counted(r.session, `${LONG} ${REWORDED}`, undefined, ['gist']) : r))
+    const vZero = verdictOf(base30x2, zero30x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
+    const vOne = verdictOf(base30x2, one30x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
+    expect([vZero.adopts, vOne.adopts, (vZero.guards[0]?.high ?? 1) < (vOne.guards[0]?.high ?? 0)]).toEqual([true, false, true])
+    const zeroMargin = verdictOf(base60, safe60, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0, draws: 500 })
+    expect(zeroMargin.adopts).toBe(false)
+    expect(zeroMargin.reason.includes('Infinity')).toBe(false)
   })
 
   test('a recorded system prompt is named by the longest guide it holds, and one under the heading alone is unnamed', async () => {

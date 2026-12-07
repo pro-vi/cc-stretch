@@ -200,10 +200,11 @@ const flush = () => {
 }
 let next = 0
 let consecutiveFailures = 0
+let halted = false
 try {
   await Promise.all(Array.from({ length: concurrency }, async () => {
-    for (let i = next++; i < sample.length; i = next++) {
-      if (consecutiveFailures >= MAX_FAILURES) break
+    while (!halted && next < sample.length) {
+      const i = next++
       const r = sample[i]
       if (r === undefined || r.text === undefined) {
         outputs[i] = []
@@ -251,16 +252,17 @@ try {
           JSON.stringify({ ...row, version: 'skim', ...tally(skimVerdicts) }),
           JSON.stringify({ ...row, version: 'original', ...tally(originalVerdicts) }),
         ]
-        consecutiveFailures = 0
+        if (!halted) consecutiveFailures = 0
       } catch (error) {
         outputs[i] = []
         consecutiveFailures += 1
+        if (consecutiveFailures >= MAX_FAILURES) halted = true
         console.error(`skipped ${r.session} #${r.turn}: ${(error as Error).message.split('\n')[0]}`)
       }
       flush()
     }
   }))
-  if (consecutiveFailures >= MAX_FAILURES) {
+  if (halted) {
     console.error(`stopped: ${MAX_FAILURES} calls failed in a row`)
     process.exitCode = 1
   }

@@ -3,7 +3,7 @@
 // its stretches add words around the short form, how many short forms are only labels (also among
 // the links that hide sections or a list, and the one that hides the closing status block), and how
 // many of the reply's must-know points a blind reader of the shortest version still takes away.
-//   bun bench/ab.ts check-judge [--judge sonnet]                               checks the judge on 4 controls
+//   bun bench/ab.ts check-judge [--judge sonnet]                               checks the judge on 6 controls
 //   bun bench/ab.ts corpus --per-project 15 <~/.claude/projects/<dir>>...      freezes bench/out/corpus.jsonl
 //   bun bench/ab.ts run --out <dir> --arm <variant>... [--repeats 3] [--writer opus]
 //                        [--judge sonnet|none] [--effort <level>] [--concurrency 4] [--limit n]

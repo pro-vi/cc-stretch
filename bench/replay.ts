@@ -139,10 +139,11 @@ const flush = () => {
 }
 let next = 0
 let consecutiveFailures = 0
+let halted = false
 try {
   await Promise.all(Array.from({ length: concurrency }, async () => {
-    for (let i = next++; i < planned.length; i = next++) {
-      if (consecutiveFailures >= MAX_FAILURES) break
+    while (!halted && next < planned.length) {
+      const i = next++
       const item = planned[i]
       if (item === undefined) {
         outputs[i] = ''
@@ -162,16 +163,17 @@ try {
         const text = await rewrite(plainOriginal)
         const m = measure(text)
         outputs[i] = JSON.stringify({ ...row, ...m, rewritten: true, recall: recall(plainOriginal, render(text, 'all')), text })
-        consecutiveFailures = 0
+        if (!halted) consecutiveFailures = 0
       } catch (error) {
         outputs[i] = ''
         consecutiveFailures += 1
+        if (consecutiveFailures >= MAX_FAILURES) halted = true
         console.error(`skipped ${project} ${turn.session} #${turn.index}: ${(error as Error).message.split('\n')[0]}`)
       }
       flush()
     }
   }))
-  if (consecutiveFailures >= MAX_FAILURES) {
+  if (halted) {
     console.error(`stopped: ${MAX_FAILURES} calls failed in a row`)
     process.exitCode = 1
   }

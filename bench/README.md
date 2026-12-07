@@ -81,12 +81,12 @@ adopted on (Adopting a guide, below).
 
 - The replay is a **rewrite** of replies written without the plugin, not replies Claude wrote with
   it from the start. Offline rewrites see the whole finished reply and compress to 28%; native 0.6.0
-  replies written in one pass during tool work average 48% on stretched replies.
+  replies written in one pass during tool work average 49% on stretched replies.
 - These are **my** replies, written under my own instructions, which ask for a status block at the
   end of every reply. My replies run long. If yours are short, you will save less.
 - The coverage grader is a model, and model graders have their own tastes. The control row is there
   to show how strict it is.
-- All 18 replay sessions and 57 native sessions come from one person's coding projects.
+- All 18 replay sessions and 41 native sessions come from one person's coding projects.
 - It measures words and extracted points, not reading time or human comprehension.
 
 ## Run it on your own transcripts
@@ -129,9 +129,10 @@ bun bench/ab.ts tasks-report --out bench/out/<run>
 bun bench/ab.ts override --out bench/out/<run> --arm no-length-rule --repeat 1 --task cache-options --rule items-stay-visible --holds true --reason "<why the rule is wrong here>"
 ```
 
-`check-judge` checks the judge model against four known controls (complete answer, missing point,
-forbidden claim, gist vs label), and grading runs in `ab.ts` run the same four controls automatically
-before writing grades. Tasks in `tasks.ts` can also carry `turns` (earlier user and assistant turns,
+`check-judge` checks the judge model against six known controls (complete answer, missing point,
+forbidden claim, reader-notes point check, and mirrored gist-vs-label orderings), and grading runs
+in `ab.ts` and `resend.ts` run the same six controls automatically before writing grades. Tasks in
+`tasks.ts` can also carry `turns` (earlier user and assistant turns,
 with optional `opened` short forms that attach the plugin's `<system-reminder>` reading note on the
 wire via `CLAUDE_CODE_EXTRA_BODY`, checked under Claude Code 2.1.334) to test reading-note repetition
 and multi-turn session habits. `tasks-report` splits both layout rules and must-know point coverage
@@ -299,9 +300,10 @@ The candidate is adopted when, on a model with at least `--min-sessions` session
 (default 30) and saved label verdicts for every eligible link when `--labels` is used, the whole
 95% interval of the target rate's difference lies below zero (`high < 0`), and every other powered
 rate's upper 95% bound lies at or below `+<margin>` points (`high <= margin`, default `+5` points —
-testing non-inferiority rather than waiting for `low > 0` proved harm, and bounding zero-failure
-candidate rates with the exact 95% zero-event session bound `1 - 0.05^(1/n)`, which needs at least
-59 sessions to rule out `+5` points). Rare rates below `--min-sessions` fail if their observed
+testing non-inferiority rather than waiting for `low > 0` proved harm, and flooring small-sample
+candidate rates with the exact one-sided 95% Clopper-Pearson binomial bound so zero-failure and
+rare-failure samples stay strictly monotone and need at least 59 eligible candidate observations to
+rule out `+5` points against a `0%` baseline). Rare rates below `--min-sessions` fail if their observed
 difference exceeds `+<margin>` points and are otherwise named explicitly on the verdict line.
 Otherwise the plugin's guide stays. Either way, clear the setting.
 
