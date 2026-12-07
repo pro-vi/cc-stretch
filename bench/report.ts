@@ -1,15 +1,18 @@
 // Turns bench/out/*.jsonl into bench/results.md and bench/results.csv: aggregate and per-reply counts
-// only, no reply text. Recomputes skim and full word counts from saved rewrite text with measure.ts
-// (keeping original and recall as stored in the replay file unless refreshed from transcripts), and
-// reports session counts plus session-clustered 95% intervals.
-//   node bench/report.ts [--replay <file> --coverage <file|none> --native <file|none>] [--out-md <file>] [--out-csv <file>]
+// only, no reply text. Recomputes skim and full from saved rewrite text, and recomputes original and
+// recall from local transcripts when present (warning and labeling honestly when a replay file holds
+// unrefreshed counts and its source transcripts are absent), plus session-clustered 95% intervals.
+//   node bench/report.ts [--replay <file> --coverage <file|none> --native <file|none>] [--projects-root <dir>] [--out-md <file>] [--out-csv <file>]
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { relative, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { measure } from './measure.ts'
+import { measure, recall, render, words } from './measure.ts'
+import { turnsOf } from './transcripts.ts'
+import type { Turn } from './transcripts.ts'
 
-type Row = { source: 'native' | 'replay'; project?: string; session?: string; turn?: number; original?: number; skim: number; full: number; read?: number; rewritten?: boolean; recall?: number; text?: string }
+type Row = { source: 'native' | 'replay'; project?: string; session?: string; turn?: number; original?: number; skim: number; full: number; read?: number; rewritten?: boolean; recall?: number; counter?: string; text?: string }
 type Graded = { project: string; session?: string; turn?: number; rewrite?: string; version: 'skim' | 'original'; points: number; yes: number; partly: number; verdicts?: string[] }
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
@@ -23,6 +26,7 @@ const { values } = parseArgs({
     replay: { type: 'string' },
     coverage: { type: 'string' },
     native: { type: 'string' },
+    'projects-root': { type: 'string' },
     'out-md': { type: 'string' },
     'out-csv': { type: 'string' },
   },
@@ -51,14 +55,55 @@ if (values.native !== undefined && values.native !== 'none' && !existsSync(nativ
 const readRows = (file: string): Row[] =>
   file !== 'none' && existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Row) : []
 
-// Recompute skim and full from saved text when present so parser or word-count fixes apply.
+const profileRoots = [
+  ...(values['projects-root'] !== undefined ? [values['projects-root']] : []),
+  ...['.claude', '.claude2', '.claude3', '.claude4', '.claude-pro', '.claude-zai'].map(d => join(homedir(), d, 'projects')),
+]
+const transcriptCache = new Map<string, Turn[] | null>()
+function findOriginalTurn(project?: string, session?: string, turnIndex?: number): Turn | undefined {
+  if (project === undefined || session === undefined || turnIndex === undefined) return undefined
+  const key = `${project}#${session}`
+  if (!transcriptCache.has(key)) {
+    let loaded: Turn[] | null = null
+    for (const root of profileRoots) {
+      const candidate = join(root, project, `${session}.jsonl`)
+      if (existsSync(candidate)) {
+        try {
+          loaded = turnsOf(candidate)
+          break
+        } catch {
+          loaded = null
+        }
+      }
+    }
+    transcriptCache.set(key, loaded)
+  }
+  return transcriptCache.get(key)?.find(t => t.index === turnIndex)
+}
+
+let hasUnrecomputedStoredCounts = false
+
+// Recompute skim and full from saved text, and recompute original and recall from local transcripts when available.
 const recompute = (row: Row): Row => {
-  if (row.text === undefined) return row
-  const m = measure(row.text)
-  return { ...row, skim: m.skim, full: m.full }
+  const sized = row.text === undefined ? row : { ...row, ...measure(row.text) }
+  if (sized.source !== 'replay') return sized
+  const origTurn = findOriginalTurn(sized.project, sized.session, sized.turn)
+  if (origTurn !== undefined) {
+    const plainOriginal = render(origTurn.reply, 'all')
+    const original = words(plainOriginal)
+    const rec = sized.rewritten && sized.text !== undefined ? recall(plainOriginal, render(sized.text, 'all')) : 1
+    return { ...sized, original, recall: rec, counter: 'clause-v1' }
+  }
+  if (sized.counter !== 'clause-v1') hasUnrecomputedStoredCounts = true
+  return sized
 }
 
 const replay = readRows(replayFile).filter(r => r.source === 'replay').map(recompute)
+if (hasUnrecomputedStoredCounts) {
+  console.error(
+    `warning: ${replayFile} holds stored original/recall counts from an earlier counter and its source transcripts were not found locally to recompute them.`,
+  )
+}
 const native = readRows(nativeFile).filter(r => r.source === 'native').map(recompute)
 const rewritten = replay.filter(r => r.rewritten)
 const noted = native.filter(r => r.read !== undefined)
@@ -180,7 +225,14 @@ if (replay.length > 0) {
     lines.push(`| ${p === undefined ? '**all**' : projectName(p)} | ${sessionCount} | ${set.length} | ${set.filter(r => r.rewritten).length} | ${original} | ${sum(set.map(r => r.skim))} | **${pct(sum(set.map(r => r.skim)) / original)}** | ${ci} | ${pct(median(set.map(r => r.skim / (r.original ?? r.full))))} | ${pct(sum(set.map(r => r.full)) / original)} |`)
   }
   lines.push('')
-  if (rewritten.length > 0) lines.push(`Fidelity of the ${rewritten.length} rewrites: with every stretch open, the text kept a mean ${pct(sum(rewritten.map(r => r.recall ?? 0)) / rewritten.length)} of the original's content words, CJK characters, and ordered numbers and negations (lowest ${pct(Math.min(...rewritten.map(r => r.recall ?? 0)))}). Full words exceed original words where rewrites coin a new short-form summary sentence (such as a status-block gist) and preserve it inside the long form. Replies under 40 words need no stretches by the guide's own rule and were counted as written.`, '')
+  if (rewritten.length > 0) {
+    const meanRecall = pct(sum(rewritten.map(r => r.recall ?? 0)) / rewritten.length)
+    const minRecall = pct(Math.min(...rewritten.map(r => r.recall ?? 0)))
+    const recallDesc = hasUnrecomputedStoredCounts
+      ? `content words as stored when the replay file was written (lowest ${minRecall}; source transcripts were not found locally to recompute original words and clause-bound recall)`
+      : `content words, CJK characters, and clause-bound numbers and negations (lowest ${minRecall})`
+    lines.push(`Fidelity of the ${rewritten.length} rewrites: with every stretch open, the text kept a mean ${meanRecall} of the original's ${recallDesc}. Full words exceed original words where rewrites coin a new short-form summary sentence (such as a status-block gist) and preserve it inside the long form. Replies under 40 words need no stretches by the guide's own rule and were counted as written.`, '')
+  }
 }
 if (graded.length > 0) {
   const replies = graded.length / 2

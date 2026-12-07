@@ -35,6 +35,7 @@ const pairedByDepth: Record<(typeof LATER_DEPTHS)[number], { early: number; deep
   '400k and over': [],
 }
 const byLast = counts(['after a stretched one', 'after a plain one'])
+const pairedTransitions: { afterStretched: number; afterPlain: number }[] = []
 const paths = process.argv.slice(2)
 let unread = 0
 let recordedProduct = 0
@@ -52,6 +53,7 @@ for (const path of paths) {
     continue
   }
   const guidedLong: { depth: DepthName | undefined; isStretched: boolean }[] = []
+  const sessionByLast = counts(['after a stretched one', 'after a plain one'])
   // The guided long reply before this one in the session; undefined before the first, and after one that was not guided.
   let wasStretched: boolean | undefined
   for (const turn of session.turns) {
@@ -68,9 +70,19 @@ for (const path of paths) {
     // A request with no usage row reads as no tokens, and has no depth.
     const depth = context === undefined || context === 0 ? undefined : DEPTHS.find(([, end]) => context < end)
     if (depth !== undefined) add(byDepth[depth[0]], isStretched)
-    if (wasStretched !== undefined) add(byLast[wasStretched ? 'after a stretched one' : 'after a plain one'], isStretched)
+    if (wasStretched !== undefined) {
+      const key = wasStretched ? 'after a stretched one' : 'after a plain one'
+      add(byLast[key], isStretched)
+      add(sessionByLast[key], isStretched)
+    }
     guidedLong.push({ depth: depth?.[0], isStretched })
     wasStretched = isStretched
+  }
+  if (sessionByLast['after a stretched one'].replies > 0 && sessionByLast['after a plain one'].replies > 0) {
+    pairedTransitions.push({
+      afterStretched: sessionByLast['after a stretched one'].stretched / sessionByLast['after a stretched one'].replies,
+      afterPlain: sessionByLast['after a plain one'].stretched / sessionByLast['after a plain one'].replies,
+    })
   }
   // Pair each deep bucket against the same session's own under-100k rate so cross-session baseline differences cancel out.
   const early = guidedLong.filter(t => t.depth === 'under 100k')
@@ -96,12 +108,20 @@ const pairedLines = LATER_DEPTHS.map(bucket => {
   const sign = deltaPts > 0 ? '+' : ''
   return `  ${bucket}: ${pairs.length} sessions, under 100k ${earlyPct}% -> ${bucket} ${deepPct}% (mean within-session change ${sign}${deltaPts} pts)`
 })
+const transitionPairedLine = (() => {
+  if (pairedTransitions.length === 0) return '  Paired within sessions holding both transitions: no session holds both transitions'
+  const sPct = Math.round(100 * mean(pairedTransitions.map(p => p.afterStretched)))
+  const pPct = Math.round(100 * mean(pairedTransitions.map(p => p.afterPlain)))
+  const delta = Math.round(100 * mean(pairedTransitions.map(p => p.afterPlain - p.afterStretched)))
+  const sign = delta > 0 ? '+' : ''
+  return `  Paired within sessions holding both transitions: ${pairedTransitions.length} sessions, after a stretched one ${sPct}% -> after a plain one ${pPct}% (mean within-session change ${sign}${delta} pts)`
+})()
 console.log(
   [
     `Replies of ${LONG_WORDS} full words or more that hold a stretch, in ${paths.length - unread - recordedProduct} transcripts${unread > 0 ? ` (${unread} more could not be read)` : ''}${recordedProduct > 0 ? ` (${recordedProduct} recorded test or demo sessions left out)` : ''}.`,
     table('By whether the request that wrote the reply:', byGuide),
     table('With the guide, by the context tokens the request read (pooled across sessions):', byDepth),
     ['Paired within the same guided sessions (each session weighted equally against its own under-100k rate):', ...pairedLines].join('\n'),
-    table('With the guide, by the long reply before it in the session:', byLast),
+    [table('With the guide, by the long reply before it in the session (pooled across sessions):', byLast), transitionPairedLine].join('\n'),
   ].join('\n\n'),
 )

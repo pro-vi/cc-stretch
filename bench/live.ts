@@ -63,7 +63,7 @@ const { values: flags, positionals: paths } = (() => {
   try {
     return parseArgs({
       options: {
-        guide: { type: 'string', multiple: true }, since: { type: 'string' }, against: { type: 'string' }, sessions: { type: 'boolean' },
+        guide: { type: 'string', multiple: true }, since: { type: 'string' }, until: { type: 'string' }, against: { type: 'string' }, sessions: { type: 'boolean' },
         labels: { type: 'string' }, judge: { type: 'string' }, concurrency: { type: 'string' },
         'write-counts': { type: 'string' }, counts: { type: 'string', multiple: true },
         target: { type: 'string' }, margin: { type: 'string' }, 'min-sessions': { type: 'string' },
@@ -75,9 +75,12 @@ const { values: flags, positionals: paths } = (() => {
   }
 })()
 const countFiles = flags.counts ?? []
-if (paths.length === 0 && countFiles.length === 0) fail('usage: bun bench/live.ts [--guide <name>=<file>]... [--since <YYYY-MM-DD>] [--against <name>] [--sessions] [--target <rate>] [--min-sessions 30] [--margin 5] [--labels <file> [--judge <model>] [--concurrency 4]] [--write-counts <file>] [--counts <file>]... [<transcript.jsonl>...]')
+if (paths.length === 0 && countFiles.length === 0) fail('usage: bun bench/live.ts [--guide <name>=<file>]... [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--against <name>] [--sessions] [--target <rate>] [--min-sessions 30] [--margin 5] [--labels <file> [--judge <model>] [--concurrency 4]] [--write-counts <file>] [--counts <file>]... [<transcript.jsonl>...]')
 const since = flags.since
 if (since !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(since)) fail(`--since wants a day as YYYY-MM-DD, not ${since}`)
+const until = flags.until
+if (until !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(until)) fail(`--until wants a day as YYYY-MM-DD, not ${until}`)
+if (since !== undefined && until !== undefined && until < since) fail(`--until ${until} is earlier than --since ${since}`)
 const base = flags.against ?? 'shipped'
 const labelsFile = flags.labels
 if (flags.judge !== undefined && labelsFile === undefined) fail('--judge needs --labels <file>, where the verdicts are kept')
@@ -123,7 +126,7 @@ function questionOf(reply: string): Question | undefined {
 // The replies to count, in the order met, each with what the judge is asked about it where labels are counted.
 type Kept = { model: string; guide: string; begun: string; session: string; reply: string; opened?: ReadonlySet<string>; question?: Question }
 const kept: Kept[] = []
-const left = { unread: 0, unrecorded: 0, unguided: 0, early: 0, recordedProduct: 0 }
+const left = { unread: 0, unrecorded: 0, unguided: 0, early: 0, late: 0, recordedProduct: 0 }
 for (const path of paths) {
   let session: ReturnType<typeof sessionOf>
   try {
@@ -148,6 +151,11 @@ for (const path of paths) {
     }
     if (isEarly) {
       left.early += 1
+      continue
+    }
+    const turnDay = (turn.at ?? '').slice(0, 10)
+    if (until !== undefined && ((begun !== '' && begun > until) || (turnDay !== '' && turnDay > until))) {
+      left.late += 1
       continue
     }
     if (isProductSession) {
@@ -276,6 +284,7 @@ for (const file of countFiles) {
   for (const row of rows) {
     sessionsSeen.add(row.counted.session)
     if (since !== undefined && row.begun < since) left.early += 1
+    else if (until !== undefined && row.begun !== '' && row.begun > until) left.late += 1
     else elsewhere.push(row)
   }
 }
@@ -303,8 +312,8 @@ const points = (rate: number) => `${rate > 0 ? '+' : ''}${Math.round(100 * rate)
 
 console.log(
   [
-    `Live replies whose request carried a guide, in ${paths.length - left.unread} transcripts${left.unread > 0 ? ` (${left.unread} more could not be read)` : ''}${since === undefined ? '' : `, in sessions begun on ${since} or later`}.`,
-    `Left out: ${left.unrecorded} replies whose request is not recorded, ${left.unguided} whose request carried no guide${since === undefined ? '' : `, ${left.early} in sessions begun earlier`}${left.recordedProduct === 0 ? '' : `, ${left.recordedProduct} in recorded test or demo sessions`}.`,
+    `Live replies whose request carried a guide, in ${paths.length - left.unread} transcripts${left.unread > 0 ? ` (${left.unread} more could not be read)` : ''}${since === undefined ? '' : `, in sessions begun on ${since} or later`}${until === undefined ? '' : `, written through ${until}`}.`,
+    `Left out: ${left.unrecorded} replies whose request is not recorded, ${left.unguided} whose request carried no guide${since === undefined ? '' : `, ${left.early} in sessions begun earlier`}${until === undefined ? '' : `, ${left.late} written after ${until}`}${left.recordedProduct === 0 ? '' : `, ${left.recordedProduct} in recorded test or demo sessions`}.`,
     ...(elsewhere.length === 0 ? [] : [`Added from --counts, as counted where their transcripts are: ${elsewhere.length} replies in ${new Set(elsewhere.map(row => row.counted.session)).size} sessions.`]),
     ...(flags.sessions
       ? ['Under each guide: its replies and their sessions, then the sessions each rate can be taken over.']

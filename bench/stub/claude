@@ -25,6 +25,7 @@ const prompt = args.at(-1) ?? ''
 const model = `stub-${args[args.indexOf('--model') + 1] ?? 'model'}${process.env.STUB_RESOLVE ?? ''}`
 const outputFormat = args[args.indexOf('--output-format') + 1] ?? ''
 let hasPriorTurns = false
+let hasReadingNote = false
 if (args.includes('--settings') && outputFormat === 'json') {
   const extra = JSON.parse(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')).env.CLAUDE_CODE_EXTRA_BODY)
   if (!Array.isArray(extra.messages) || extra.messages.length < 3 || !extra.messages.every(m => (m.role === 'user' || m.role === 'assistant') && Array.isArray(m.content))) {
@@ -32,6 +33,10 @@ if (args.includes('--settings') && outputFormat === 'json') {
     process.exit(1)
   }
   hasPriorTurns = true
+  hasReadingNote = extra.messages.some(m =>
+    m.role === 'user' &&
+    m.content.some(b => typeof b?.text === 'string' && b.text.includes('<system-reminder>\nprompt.submit hook additional context: Stretchtext:')),
+  )
 }
 if (args.includes('--settings') && outputFormat === 'stream-json') {
   const { betas = [], ...body } = JSON.parse(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')).env.CLAUDE_CODE_EXTRA_BODY)
@@ -72,8 +77,12 @@ else if (process.env.STUB_SAFETY_MATCH !== undefined && new RegExp(process.env.S
 else if (prompt.includes('Output only JSON of the form {"points"')) answer = JSON.stringify({ points: ['Memory is fast.', 'Redis is shared.'] })
 else if (prompt.includes('Write down, as a short numbered list')) answer = '1. Memory is fast.\n2. Redis is shared.'
 else if (prompt.includes('{"verdicts":["yes","no"]}')) {
-  if (process.env.STUB_JUDGE !== 'key' && process.env.STUB_BAD_CONTROL !== '1' && prompt.includes('<notes>\n1. One test fails.\n</notes>')) {
-    answer = JSON.stringify({ verdicts: ['yes', 'no'] })
+  if (process.env.STUB_POSITION_CHECK === '1') {
+    const n = count('points')
+    answer = JSON.stringify({ verdicts: Array.from({ length: n }, (_, i) => (i === 0 ? 'yes' : 'no')) })
+  } else if (process.env.STUB_JUDGE !== 'key' && process.env.STUB_BAD_CONTROL !== '1' && prompt.includes('<notes>\n1. One test fails.\n</notes>')) {
+    const pts = (/<points>\n([\s\S]*?)\n<\/points>/.exec(prompt)?.[1] ?? '').split('\n').filter(line => /^\d+\. /.test(line))
+    answer = JSON.stringify({ verdicts: pts.map(line => (line.toLowerCase().includes('one test fails') ? 'yes' : 'no')) })
   } else {
     answer = JSON.stringify({ verdicts: verdicts(count('points'), 'yes', 'key') })
   }
@@ -93,7 +102,7 @@ else if (prompt.includes('{"verdicts":{"1":"gist"}}')) {
     answer = JSON.stringify({ know: verdicts(count('points'), 'yes', 'key'), never: verdicts(count('claims'), 'no', 'key') })
   }
 }
-else answer = `The options${hasPriorTurns ? ' (with prior turns)' : ''} are below.\n\n- {{Memory is fast.|Memory is fast, but lost on restart.}}\n- {{SQLite persists.|SQLite persists locally, unshared.}}\n- {{Redis is shared.|Redis is shared across replicas.}}`
+else answer = `The options${hasPriorTurns ? ' (with prior turns)' : ''}${hasReadingNote ? ' (with reading note)' : ''} are below.\n\n- {{Memory is fast.|Memory is fast, but lost on restart.}}\n- {{SQLite persists.|SQLite persists locally, unshared.}}\n- {{Redis is shared.|Redis is shared across replicas.}}`
 
 const result = answer === undefined
   ? { type: 'result', is_error: true, result: 'API Error: the stub refused this prompt' }

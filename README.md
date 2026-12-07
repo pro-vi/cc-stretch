@@ -35,8 +35,9 @@ before clicking was 28% of the words Claude wrote without the plugin (95% sessio
 23%–33%), carrying 87% of the top three must-know points and 69% of all of them on the 20 replies
 graded for coverage. In 150 stretched replies written with the 0.6.0 plugin on across 41 working
 sessions, the closed view was 49% of the full reply (53% read after clicks on the 102 replies with
-a reading note; 54% closed across all 155 guided Opus replies when unstretched replies are
-included). My replies run long and end in a status block, so if yours are short you will save less.
+a reading note; 54% closed across all 148 guided Opus replies in the 2026-11-26..2026-12-02 window
+when unstretched replies are included). My replies run long and end in a status block, so if yours
+are short you will save less.
 How this was measured, what still breaks, and how to run it on your own transcripts:
 [`bench/`](bench/README.md) and [`bench/REPORT.md`](bench/REPORT.md).
 

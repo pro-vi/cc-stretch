@@ -8,9 +8,9 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { CHECK, claudeArgs, POINTS, pointsOf, READ, readChecks, readPoints, resultOf } from './grading.ts'
+import { CHECK, claudeArgs, POINTS, pointsOf, READ, readChecks, readPoints, resultOf, verifyJudgeControls } from './grading.ts'
 import type { Grade } from './grading.ts'
 import { isRefusal, recall, render, VALID_RECALL } from './measure.ts'
 import { turnsOf } from './transcripts.ts'
@@ -182,13 +182,26 @@ if (slotsFile !== undefined) {
   }
 }
 
-// Open --points-out upfront before any model call so an unwritable path fails immediately.
+// Open --points-out upfront before any model call so an unwritable path fails immediately, without
+// truncating when --points-in and --points-out name the same frozen points file.
+const samePointsFile = pointsOutFile !== undefined && pointsInFile !== undefined && resolve(pointsOutFile) === resolve(pointsInFile)
 if (pointsOutFile !== undefined) {
   try {
-    writeFileSync(pointsOutFile, '')
+    if (samePointsFile) appendFileSync(pointsOutFile, '')
+    else writeFileSync(pointsOutFile, '')
   } catch (error) {
     rmSync(BLANK, { recursive: true, force: true })
     throw error
+  }
+}
+
+if (sample.length > 0) {
+  try {
+    await verifyJudgeControls(judgeModel, async prompt => ({ text: await ask(judgeModel, prompt) }))
+  } catch (error) {
+    rmSync(BLANK, { recursive: true, force: true })
+    console.error(`stopped: judge controls failed: ${(error as Error).message.split('\n')[0]}`)
+    process.exit(1)
   }
 }
 
@@ -200,6 +213,18 @@ const flush = () => {
     cursor += 1
   }
 }
+const onInterrupt = (code: number) => {
+  flush()
+  for (let j = cursor; j < outputs.length; j++) {
+    for (const line of outputs[j] ?? []) console.log(line)
+  }
+  cursor = outputs.length
+  rmSync(BLANK, { recursive: true, force: true })
+  process.exit(code)
+}
+process.once('SIGINT', () => onInterrupt(130))
+process.once('SIGTERM', () => onInterrupt(143))
+
 let next = 0
 let consecutiveFailures = 0
 let halted = false
@@ -238,8 +263,11 @@ try {
       try {
         const key = slotKey(r)
         const withQuestion = turn.prompt.trim() === '' ? plainOriginal : `<question>\n${turn.prompt}\n</question>\n\n${plainOriginal}`
+        const hadSavedPoints = savedPoints.has(key)
         const points = savedPoints.get(key) ?? readPoints(await ask(judgeModel, POINTS(withQuestion)))
-        if (pointsOutFile !== undefined) appendFileSync(pointsOutFile, `${JSON.stringify({ key, points })}\n`)
+        if (pointsOutFile !== undefined && (!samePointsFile || !hadSavedPoints)) {
+          appendFileSync(pointsOutFile, `${JSON.stringify({ key, points })}\n`)
+        }
         const [skimNotes, originalNotes] = await Promise.all([
           ask(readerModel, READ(render(r.text, new Set()))),
           ask(readerModel, READ(plainOriginal)),

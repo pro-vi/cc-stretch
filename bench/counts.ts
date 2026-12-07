@@ -24,6 +24,8 @@ export type Counted = Measure & {
    * bullet of its own: a gist, which is in no line of the block when written as a new sentence.
    */
   dropsWordsOutsideBlock: boolean
+  /** Present and true when it breaks `keeps-short-words` inside a closing block's stretch. */
+  dropsWordsInBlock?: boolean
   /** Its links in view, how many of them hide several sections or a list, and how many the label count takes. */
   inView: number
   onSections: number
@@ -56,12 +58,14 @@ export function counted(session: string, reply: string, opened?: ReadonlySet<str
   const hides = inView.map(hidesOf)
   const all = stretches(parts)
   const sizes = measure(reply, opened)
+  const dropsWordsInBlock = all.some(stretch => dropsWords(stretch) && isClosingBlock(hidesOf(stretch)))
   return {
     session,
     ...sizes,
     stretches: all.filter(isOpenable).length,
     broken: verdictsOf(reply, sizes.full < SHORT_WORDS ? { needsNoStretch: true } : {}).filter(verdict => !verdict.holds).map(verdict => verdict.rule),
     dropsWordsOutsideBlock: all.some(stretch => dropsWords(stretch) && !isClosingBlock(hidesOf(stretch))),
+    ...(dropsWordsInBlock && { dropsWordsInBlock: true }),
     inView: inView.length,
     onSections: hides.filter(hidden => hidden === 'sections').length,
     labelLinks: hides.filter(takesLabel).length,
@@ -83,12 +87,13 @@ export function countedIn(rows: readonly unknown[]): CountedRow[] {
   const isCount = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0
   return rows.map((row, i) => {
     const { model, guide, begun, counted: counts, judges } = fields(row)
-    const { session, broken, dropsWordsOutsideBlock, skim, full, stretches: openable, inView, onSections, labelLinks, read, labels, opened } = fields(counts)
+    const { session, broken, dropsWordsOutsideBlock, dropsWordsInBlock, skim, full, stretches: openable, inView, onSections, labelLinks, read, labels, opened } = fields(counts)
     const isRow =
       typeof model === 'string' && typeof guide === 'string' && typeof session === 'string' &&
       typeof begun === 'string' && /^(\d{4}-\d{2}-\d{2})?$/.test(begun) &&
       Array.isArray(broken) && broken.every(rule => typeof rule === 'string' && isRuleId(rule)) &&
       typeof dropsWordsOutsideBlock === 'boolean' &&
+      (dropsWordsInBlock === undefined || typeof dropsWordsInBlock === 'boolean') &&
       (judges === undefined || (Array.isArray(judges) && judges.every(judge => typeof judge === 'string'))) &&
       [skim, full, openable, inView, onSections, labelLinks].every(isCount) && [read, labels, opened].every(count => count === undefined || isCount(count))
     if (!isRow) throw new Error(`row ${i + 1} is no counted reply`)
@@ -121,6 +126,13 @@ export const FAILURES: readonly Failure[] = [
   perReply('a link hides several sections or a list', isStretched, reply => reply.onSections > 0),
   perReply(`a reply under ${SHORT_WORDS} words holds a stretch`, reply => reply.full < SHORT_WORDS, breaks('no-stretch-in-short-reply')),
 ]
+
+/** Closing-block word drops alone, guarded whenever non-closing `keeps-short-words` is the target so shifting drops into closing blocks cannot mask a regression. */
+export const CLOSING_DROPS_WORDS: Failure = perReply(
+  "keeps-short-words, in a closing block's stretch",
+  isStretched,
+  reply => reply.dropsWordsInBlock ?? (reply.broken.includes('keeps-short-words') && !reply.dropsWordsOutsideBlock),
+)
 
 /**
  * A short form that only names or announces its long form, by the judge's word (`LABELS` in
@@ -198,6 +210,7 @@ export type GuardCheck = {
   status: 'pass' | 'fail' | 'underpowered'
   sessions: [base: number, candidate: number]
   zeroEventHigh?: number
+  thinSampleHigh?: number
   neededSessions?: number
   difference?: number
   low?: number
@@ -215,10 +228,12 @@ export type TrialVerdict = {
  * Evaluates a candidate guide against `base` on a pre-specified `target` rate and `guards`:
  * - `target` passes only when both arms have at least `minSessions` sessions and the whole 95% interval lies below zero (`high < 0`).
  * - Each guard with at least `minSessions` sessions in both arms passes only when its upper 95% bound is at most `+margin` (`high <= margin`),
- *   flooring the session-bootstrap upper bound by the session-cluster worst-case unseen-failure bound
- *   (`1 - (1 - candRate) * 0.05 ** (1 / candidateSessions) - baseRate`) so correlated replies within a session are never treated as
- *   independent trials (`0` failures across `S` sessions always carries `1 - 0.05 ** (1 / S)`) while staying strictly monotone in failure count.
- * - Rare guards below `minSessions` fail if their observed difference exceeds `+margin`, and otherwise are named explicitly in `reason`.
+ *   flooring the session-bootstrap upper bound by `min(1, candRate + (1 - 0.05 ** (1 / candidateSessions))) - baseRate` so correlated replies
+ *   within a session stay clustered and equal-rate arms remain monotone across rates. When `high > margin` with `difference <= 0`, the guard is
+ *   reported as `underpowered` (sample too thin to rule out `+margin`) rather than a proved regression (`fail`).
+ * - Rare guards below `minSessions` fail if candidate failures push `high > margin` or `difference > margin`, remain `underpowered` (blocking)
+ *   when the trial as a whole lacks enough candidate sessions to bound unseen session failures below `+margin`, and otherwise are named as
+ *   `unchecked` in `reason`.
  */
 export function verdictOf(
   baseReplies: readonly Counted[],
@@ -228,6 +243,13 @@ export function verdictOf(
   const minSessions = options.minSessions ?? 30
   const margin = options.margin ?? 0.05
   const draws = options.draws ?? 10_000
+  const totalCandSessions = new Set(candidateReplies.map(r => r.session)).size
+  const expandedGuards =
+    options.target.name === "keeps-short-words, a closing block's stretch left out" &&
+    options.guards.some(g => g.name === 'keeps-short-words') &&
+    !options.guards.some(g => g.name === CLOSING_DROPS_WORDS.name)
+      ? [...options.guards, CLOSING_DROPS_WORDS]
+      : options.guards
   const target: GuardCheck = (() => {
     const base = talliesOf(baseReplies, options.target)
     const candidate = talliesOf(candidateReplies, options.target)
@@ -238,31 +260,58 @@ export function verdictOf(
     }
     return { name: options.target.name, status: d.high < 0 ? 'pass' : 'fail', sessions, ...d }
   })()
-  const guards = options.guards.filter(g => g.name !== options.target.name).map((failure): GuardCheck => {
+  const guards = expandedGuards.filter(g => g.name !== options.target.name).map((failure): GuardCheck => {
     const base = talliesOf(baseReplies, failure)
     const candidate = talliesOf(candidateReplies, failure)
     const sessions: [number, number] = [base.length, candidate.length]
+    const candTot = totalOf(candidate)
+    const candRate = candidate.length > 0 ? rateOf(candidate) : 0
+    const baseRate = base.length > 0 ? rateOf(base) : 0
     const d = differenceOf(base, candidate, draws)
+    const unseenSessionAllowance = candidate.length > 0 ? 1 - 0.05 ** (1 / candidate.length) : 0
+    const clusterHigh = candidate.length > 0 ? Math.min(1, candRate + unseenSessionAllowance) - baseRate : 0
+    const high = d !== undefined ? Math.max(d.high, clusterHigh) : clusterHigh
+    const neededForZero = () => {
+      const targetCandRate = baseRate + margin
+      return targetCandRate <= 0 ? Number.POSITIVE_INFINITY : targetCandRate >= 1 ? 1 : Math.ceil(Math.log(0.05) / Math.log(1 - targetCandRate))
+    }
     if (base.length < minSessions || candidate.length < minSessions || d === undefined) {
-      if (d !== undefined && d.difference > margin) return { name: failure.name, status: 'fail', sessions, ...d }
+      if ((d !== undefined && (d.difference > margin || (candTot.hits > 0 && high > margin))) || (d === undefined && candidate.length > 0 && candRate > margin)) {
+        return { name: failure.name, status: 'fail', sessions, ...(d !== undefined ? { ...d, high } : { difference: candRate, high }) }
+      }
+      const trialZeroHigh = totalCandSessions > 0 ? Math.min(1, candRate + (1 - 0.05 ** (1 / totalCandSessions))) - baseRate : Number.POSITIVE_INFINITY
+      if (candidate.length > 0 && trialZeroHigh > margin) {
+        return {
+          name: failure.name,
+          status: 'underpowered',
+          sessions,
+          ...(d !== undefined && d),
+          high: Math.max(high, trialZeroHigh),
+          zeroEventHigh: trialZeroHigh,
+          neededSessions: neededForZero(),
+        }
+      }
       return { name: failure.name, status: 'underpowered', sessions, ...(d !== undefined && d) }
     }
-    const candTot = totalOf(candidate)
-    const candRate = rateOf(candidate)
-    const baseRate = rateOf(base)
-    const clusterHigh = 1 - (1 - candRate) * 0.05 ** (1 / candidate.length) - baseRate
-    const high = Math.max(d.high, clusterHigh)
-    if (candTot.hits === 0 && d.high <= margin && high > margin) {
-      const targetCandRate = baseRate + margin
-      const neededSessions =
-        targetCandRate <= 0 ? Number.POSITIVE_INFINITY : targetCandRate >= 1 ? 1 : Math.ceil(Math.log(0.05) / Math.log(1 - targetCandRate))
-      return { name: failure.name, status: 'underpowered', sessions, ...d, high, zeroEventHigh: high, neededSessions }
+    if (high <= margin) {
+      return { name: failure.name, status: 'pass', sessions, ...d, high }
     }
-    return { name: failure.name, status: high <= margin ? 'pass' : 'fail', sessions, ...d, high }
+    if (d.high <= margin || d.difference <= 0) {
+      return {
+        name: failure.name,
+        status: 'underpowered',
+        sessions,
+        ...d,
+        high,
+        ...(candTot.hits === 0 ? { zeroEventHigh: high, neededSessions: neededForZero() } : { thinSampleHigh: high }),
+      }
+    }
+    return { name: failure.name, status: 'fail', sessions, ...d, high }
   })
   const broken = guards.filter(g => g.status === 'fail').map(g => g.name)
   const zeroUnderpowered = guards.filter(g => g.status === 'underpowered' && g.zeroEventHigh !== undefined)
-  const rareUnchecked = guards.filter(g => g.status === 'underpowered' && g.zeroEventHigh === undefined)
+  const thinUnderpowered = guards.filter(g => g.status === 'underpowered' && g.thinSampleHigh !== undefined)
+  const rareUnchecked = guards.filter(g => g.status === 'underpowered' && g.zeroEventHigh === undefined && g.thinSampleHigh === undefined)
   const uncheckedNote =
     rareUnchecked.length === 0
       ? ''
@@ -288,6 +337,14 @@ export function verdictOf(
     return {
       adopts: false,
       reason: `zero-event guardrail needs at least ${needed} sessions (or wider --margin) to rule out +${Math.round(100 * margin)} points: ${detail}${uncheckedNote}`,
+      target,
+      guards,
+    }
+  }
+  if (thinUnderpowered.length > 0) {
+    return {
+      adopts: false,
+      reason: `guardrail sample is too thin to rule out +${Math.round(100 * margin)} points (non-positive observed change, upper 95% bound > +${Math.round(100 * margin)} points): ${thinUnderpowered.map(g => g.name).join('; ')}${uncheckedNote}`,
       target,
       guards,
     }

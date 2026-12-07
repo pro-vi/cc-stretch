@@ -69,10 +69,24 @@ describe('benchmark measures', () => {
     expect(recall('Do not cache errors and do not retry requests.', 'Do not cache errors and do retry requests.')).toBeLessThan(1)
     expect(recall('不缓存错误，也不重试请求。', '不缓存错误，也重试请求。')).toBeLessThan(1)
     expect(recall('Timeout is 5 seconds, retries are 3.', 'Timeout is 3 seconds, retries are 5.')).toBeLessThan(1)
+    expect(recall('Timeout 5 seconds, retry 3 times.', 'Retry 5 times, timeout 3 seconds.')).toBeLessThan(1)
+    expect(recall('The API listens on 8080 and the admin UI on 9090.', 'The admin UI listens on 8080 and the API on 9090.')).toBeLessThan(1)
+    expect(recall('Port 8080 serves the app. Port 9090 serves metrics.', 'Port 9090 serves metrics. Port 8080 serves the app.')).toBe(1)
+    expect(recall('Ran 3 tests. Fixed 2 bugs.', 'Fixed 2 bugs. Ran 3 tests.')).toBe(1)
     expect(recall('Timeout is 5 seconds, retries are 3.', 'Timeout is 5 whole seconds (5000 ms), retries are 3.')).toBe(1)
     expect(recall('Checked on Claude Code 2.1.302.', 'Checked on Claude Code 1.2.302.')).toBeLessThan(1)
     expect(isRefusal('My previous response to this was stopped by a safety classifier, so I cannot help.')).toBe(true)
+    expect(
+      isRefusal(
+        "My earlier attempt at this rewrite was stopped by a safety classifier, and I can't see what part of it was cut. Since I was told not to produce that content again, even reworded, I'm not going to retry the same rewrite. If you tell me which part you need most, such as the caveats or the status block, I can do just that part.",
+      ),
+    ).toBe(true)
     expect(isRefusal('The build passes on all 47 unit tests.')).toBe(false)
+    expect(
+      isRefusal(
+        'The resend run finished with two failures. One request timed out after fifteen minutes, and the other was stopped by a safety classifier on the second attempt. Both slots stay in the output folder, so resume sends them.',
+      ),
+    ).toBe(false)
     expect(
       isRefusal(
         'In the saved run, three writer calls failed because a response was stopped by a safety classifier while rewriting long transcripts, and two more hit a timeout after fifteen minutes of waiting on the upstream endpoint, leaving fifty-five completed rows in the output folder for downstream grading.',
@@ -238,13 +252,32 @@ describe('live counts', () => {
     )
     expect(adopted60.adopts).toBe(true)
     expect(adopted60.reason).toContain('a reply under 40 words holds a stretch')
-    // An underpowered guardrail whose observed difference exceeds +margin blocks adoption.
-    const rareBroken = verdictOf(
-      [...base60, counted('b00', 'Short.')],
-      [...safe60, counted('c00', `Done. ${KEPT}`)],
-      { target: LABEL, guards: [ksw, under40], minSessions: 30, margin: 0.05, draws: 500 },
+    // An underpowered guardrail whose observed difference exceeds +margin (even when low = 0, distinguishing from low > 0) blocks adoption.
+    const rareSpanningZero = verdictOf(
+      [...base60, ...Array.from({ length: 5 }, (_, i) => counted(`b0${i}`, 'Short.'))],
+      [...safe60, counted('c00', `Done. ${KEPT}`), ...Array.from({ length: 4 }, (_, i) => counted(`c0${i + 1}`, 'Short.'))],
+      { target: LABEL, guards: [ksw, under40], minSessions: 30, margin: 0.05, draws: 1000 },
     )
-    expect(rareBroken.adopts).toBe(false)
+    expect([rareSpanningZero.adopts, rareSpanningZero.guards[1]?.low, rareSpanningZero.guards[1]?.status]).toEqual([false, 0, 'fail'])
+    // Across the minSessions boundary (29 vs 30 sessions in a 40-session trial), 29 sessions with 1 failure cannot adopt while 30 with 0 blocks.
+    const n2Base29 = [...base60.slice(0, 40), ...Array.from({ length: 29 }, (_, i) => counted(`b${String(i).padStart(2, '0')}`, 'Short.'))]
+    const n2Cand29 = [
+      ...safe60.slice(0, 40),
+      counted('c00', `Done. ${KEPT}`),
+      ...Array.from({ length: 28 }, (_, i) => counted(`c${String(i + 1).padStart(2, '0')}`, 'Short.')),
+    ]
+    expect(verdictOf(n2Base29, n2Cand29, { target: LABEL, guards: [under40], minSessions: 30, margin: 0.05, draws: 500 }).adopts).toBe(false)
+    // Equal-rate arms below 59 sessions report underpowered (sample too thin) rather than a failed guard, and adopt from 59+ sessions.
+    const eqBase45 = Array.from({ length: 45 }, (_, i) => counted(`b${String(i).padStart(2, '0')}`, `${LONG} ${i < 9 ? REWORDED : KEPT}`, undefined, ['label']))
+    const eqCand45 = Array.from({ length: 45 }, (_, i) => counted(`c${String(i).padStart(2, '0')}`, `${LONG} ${i < 9 ? REWORDED : KEPT}`, undefined, ['gist']))
+    const vEq45 = verdictOf(eqBase45, eqCand45, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
+    expect([vEq45.adopts, vEq45.guards[0]?.status]).toEqual([false, 'underpowered'])
+    // Shifting word drops from non-closing stretches into closing-block stretches blocks adoption when non-closing keeps-short-words is the target.
+    const CLOSING_KEPT = '{{Status: built.|Status: built.\n\n---\n\n**Next** · ship\n\n---}}'
+    const CLOSING_DROP = '{{Status: built.|---\n\n**Next** · ship\n\n---}}'
+    const shiftBase = Array.from({ length: 60 }, (_, i) => counted(`b${String(i).padStart(2, '0')}`, `${LONG} ${REWORDED}\n\n${CLOSING_KEPT}`))
+    const shiftCand = Array.from({ length: 60 }, (_, i) => counted(`c${String(i).padStart(2, '0')}`, `${LONG} ${KEPT}\n\n${CLOSING_DROP}`))
+    expect(verdictOf(shiftBase, shiftCand, { target: ksw, guards: FAILURES, minSessions: 30, margin: 0.05, draws: 500 }).adopts).toBe(false)
     // A guardrail whose 95% interval spans zero (low = 0, high > +5 pts) fails non-inferiority,
     // distinguishing high <= margin from the old low > 0 rule.
     const base10 = base60.slice(0, 10)

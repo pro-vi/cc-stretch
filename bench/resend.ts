@@ -393,8 +393,25 @@ async function run() {
       : fail(`${file} was sent under another guide text or Claude Code version (or --no-tools mode); use a new --out`)
   }
   // A case under one arm, with its repeats one after another, is one unit of work for one worker.
-  const units = chosen.flatMap(({ c, index }) => arms.map(arm => ({ c, index, arm, todo: Array.from({ length: repeats }, (_, r) => r + 1).filter(repeat => !isSent(index, arm, repeat)) })))
+  let retriedRefusals = 0
+  const units = chosen.flatMap(({ c, index }) => arms.map(arm => ({
+    c,
+    index,
+    arm,
+    todo: Array.from({ length: repeats }, (_, r) => r + 1).filter(repeat => {
+      if (isSent(index, arm, repeat)) return false
+      const file = replyFile(index, arm, repeat)
+      if (existsSync(file)) {
+        const kept = JSON.parse(readFileSync(file, 'utf8')) as Reply
+        if (isRefusal(kept.text) || isRefusal(kept.error ?? '')) retriedRefusals += 1
+      }
+      return true
+    }),
+  })))
     .filter(unit => unit.todo.length > 0)
+  if (retriedRefusals > 0) {
+    console.error(`warning: resuming ${retriedRefusals} previously safety-refused slot(s); switch account or remove those slots if avoiding repeated safety flags`)
+  }
   const bodies = rebuilt(units.map(unit => unit.c))
   const queue = units.values()
   await Promise.all(Array.from({ length: concurrency }, async () => {
@@ -674,30 +691,38 @@ function report() {
     const pairCounts = pairedCases.flatMap(c => arms.map(arm => texts(found.filter(r => r.arm === arm && r.case === c)).length))
     const hasUnevenRepeats = new Set(pairCounts).size > 1
     if (pairedCases.length > 0 && (pairedCases.length < attemptedCount || hasUnevenRepeats)) {
-      const fmtCaseCount = (n: number) => (Math.abs(n - Math.round(n)) < 1e-9 ? String(Math.round(n)) : n.toFixed(1))
       console.log(`\nPaired subset (${pairedCases.length} cases where every arm answered in text, each case weighted equally):`)
       for (const arm of arms) {
         const sub = found.filter(r => r.arm === arm && pairedCases.includes(r.case))
+        const subTexts = texts(sub)
+        const multiRepeatArm = subTexts.length > pairedCases.length
         const byCase = pairedCases.map(c => texts(found.filter(r => r.arm === arm && r.case === c)))
         const caseSkims = byCase.map(list => sum(list.map(r => r.sizes.skim)) / list.length)
         const caseFulls = byCase.map(list => sum(list.map(r => r.sizes.full)) / list.length)
+        const rawDropped = subTexts.filter(r => r.closing === 'dropped').length
+        const rawKept = subTexts.filter(r => isInStretch(r.closing)).length
         const caseDropped = sum(byCase.map(list => list.filter(r => r.closing === 'dropped').length / list.length))
         const caseKept = sum(byCase.map(list => list.filter(r => isInStretch(r.closing)).length / list.length))
         const closingSummary =
           caseKept === 0
-            ? `${fmtCaseCount(caseDropped)} of 0`
-            : `${fmtCaseCount(caseDropped)} of ${fmtCaseCount(caseKept)} (${Math.round((100 * caseDropped) / caseKept)}%)`
+            ? '0 of 0'
+            : multiRepeatArm
+              ? `${Math.round((100 * caseDropped) / caseKept)}% case-weighted (${rawDropped} of ${rawKept} replies)`
+              : `${rawDropped} of ${rawKept} (${Math.round((100 * caseDropped) / caseKept)}%)`
         const pairedLabels = (() => {
           if (byCase.some(list => list.some(r => r.grade === undefined))) return 'ungraded'
+          const rawLabel = totalOf(subTexts.map(r => LABEL.tally(r.counts)))
           const hits = sum(byCase.map(list => sum(list.map(r => LABEL.tally(r.counts).hits)) / list.length))
           const of = sum(byCase.map(list => sum(list.map(r => LABEL.tally(r.counts).of)) / list.length))
-          return of === 0 ? 'none' : `${fmtCaseCount(hits)} of ${fmtCaseCount(of)} (${Math.round((100 * hits) / of)}%)`
+          if (of === 0) return 'none'
+          const weightedPct = Math.round((100 * hits) / of)
+          return multiRepeatArm ? `${weightedPct}% case-weighted (${rawLabel.hits} of ${rawLabel.of} links)` : `${rawLabel.hits} of ${rawLabel.of} (${weightedPct}%)`
         })()
         const top3 = byCase.some(list => list.some(r => r.grade === undefined))
           ? 'ungraded'
           : pct(byCase.map(list => sum(list.map(r => replyCredit(r, 3))) / list.length))
         console.log(
-          `- ${arm}: ${texts(sub).length} text replies; closing gist dropped ${closingSummary}; words closed / open ${mean(caseSkims)} / ${mean(caseFulls)}${hasGrades ? `; labels ${pairedLabels}; top-3 points ${top3}` : ''}`,
+          `- ${arm}: ${subTexts.length} text replies; closing gist dropped ${closingSummary}; words closed / open ${mean(caseSkims)} / ${mean(caseFulls)}${hasGrades ? `; labels ${pairedLabels}; top-3 points ${top3}` : ''}`,
         )
       }
     }

@@ -14,7 +14,7 @@ The comparison is with the reply as it was first written: what you would have re
 | project D | 7 | 20 | 20 | 12031 | 2997 | **25%** | 18%–31% | 23% | 103% |
 | **all** | 18 | 69 | 68 | 41286 | 11725 | **28%** | 23%–33% | 29% | 103% |
 
-Fidelity of the 68 rewrites: with every stretch open, the text kept a mean 99% of the original's content words, CJK characters, and ordered numbers and negations (lowest 91%). Full words exceed original words where rewrites coin a new short-form summary sentence (such as a status-block gist) and preserve it inside the long form. Replies under 40 words need no stretches by the guide's own rule and were counted as written.
+Fidelity of the 68 rewrites: with every stretch open, the text kept a mean 99% of the original's content words, CJK characters, and clause-bound numbers and negations (lowest 93%). Full words exceed original words where rewrites coin a new short-form summary sentence (such as a status-block gist) and preserve it inside the long form. Replies under 40 words need no stretches by the guide's own rule and were counted as written.
 
 ## Coverage: does the skim still carry the answer?
 

@@ -437,6 +437,18 @@ check(
   closingDropRun.status === 0 && closingDropRun.output.includes('KEEP BASE — guardrail upper bound exceeds +50 points: keeps-short-words'),
   closingDropRun.output,
 )
+transcript(closingDropDir, 'late-1', GUIDE, [`${LONG} ${PLAN}`], '2026-01-10')
+const untilFiltered = live(['--since', '2026-01-01', '--until', '2026-01-06', join(closingDropDir, 'base-1.jsonl'), join(closingDropDir, 'late-1.jsonl')])
+const badUntilOrder = live(['--since', '2026-01-06', '--until', '2026-01-01', join(closingDropDir, 'base-1.jsonl')])
+check(
+  'live counts support --until to freeze a trial window and refuse --until earlier than --since',
+  untilFiltered.status === 0 &&
+    untilFiltered.output.includes('written through 2026-01-06') &&
+    untilFiltered.output.includes('1 written after 2026-01-06') &&
+    badUntilOrder.status === 1 &&
+    badUntilOrder.output.includes('earlier than --since'),
+  `${untilFiltered.output}\n${badUntilOrder.output}`,
+)
 // Paired within-session depth eliminates Simpson's paradox across sessions with different baseline stretch rates.
 const depthDir = join(scratch, 'depth-simpson')
 mkdirSync(depthDir)
@@ -679,37 +691,46 @@ writeResendReply(1, 'series-short', 1, ssHash, caseOneKept, [], { labelVerdicts:
 writeResendReply(1, 'series-short', 2, ssHash, caseOneKept, [], { labelVerdicts: ['gist', 'gist'], verdicts: ['no'] })
 const pairedWeightReport = bench(['report', '--out', pairedWeightOut], {}, RESEND)
 check(
-  'resend report weights closing drops, word counts, labels, and point coverage equally per paired case across uneven repeats',
+  'resend report weights closing drops, word counts, labels, and point coverage equally per paired case without halving raw counts',
   pairedWeightReport.status === 0 &&
     pairedWeightReport.output.includes('Paired subset (2 cases where every arm answered in text, each case weighted equally):') &&
-    pairedWeightReport.output.includes('- g0: 3 text replies; closing gist dropped 1 of 2 (50%); words closed / open 23 / 25; labels 1 of 2 (50%); top-3 points 50%') &&
-    pairedWeightReport.output.includes('- series-short: 3 text replies; closing gist dropped 1 of 2 (50%); words closed / open 23 / 25; labels 1 of 2 (50%); top-3 points 50%'),
+    pairedWeightReport.output.includes('- g0: 3 text replies; closing gist dropped 50% case-weighted (2 of 3 replies); words closed / open 23 / 25; labels 50% case-weighted (2 of 3 links); top-3 points 50%') &&
+    pairedWeightReport.output.includes('- series-short: 3 text replies; closing gist dropped 50% case-weighted (1 of 3 replies); words closed / open 23 / 25; labels 50% case-weighted (1 of 3 links); top-3 points 50%'),
   pairedWeightReport.output,
 )
 
-// Judge controls gate check-judge and grading runs (including CHECK and mirrored LABELS, halting immediately on control error), and multi-turn tasks pass messages on the wire.
+// Judge controls gate check-judge, ab.ts, resend.ts, and coverage.ts (7 controls including mirrored CHECK and mirrored LABELS),
+// judge-step safety refusals warn on resume, and multi-turn tasks pass <system-reminder> reading notes on the wire.
 const okControl = bench(['check-judge', '--judge', 'sonnet'])
 const badControl = bench(['check-judge', '--judge', 'sonnet'], { STUB_BAD_CONTROL: '1' })
+const posControl = bench(['check-judge', '--judge', 'sonnet'], { STUB_POSITION_CHECK: '1' })
 const badControlRun = join(scratch, 'bad-control-run')
 const refusedByControls = tasks(badControlRun, 'g0', { STUB_BAD_CONTROL: '1' }, ['--limit', '4'], '1')
 const thrownControlRun = join(scratch, 'thrown-control-run')
 const haltedOnThrownControl = tasks(thrownControlRun, 'g0', { STUB_FAIL_MATCH: 'Do the tests pass now\\?' }, ['--limit', '4'], '1')
+const judgeRefusalRun = join(scratch, 'judge-refusal-run')
+const stoppedOnJudgeRefusal = tasks(judgeRefusalRun, 'g0', { STUB_SAFETY_MATCH: 'Output only JSON of the form \\{"know"' }, ['--limit', '1'], '1')
+const resumedAfterJudgeRefusal = tasks(judgeRefusalRun, 'g0', {}, ['--limit', '1'], '1')
 check(
-  'judge controls pass all 6 controls on a sound judge, reject wrong verdicts, and stop immediately on control call errors',
-  okControl.status === 0 && okControl.output.includes('passed all 6 controls') &&
-    badControl.status === 1 && badControl.output.includes('failed 5 control(s)') &&
+  'judge controls pass all 7 controls on a sound judge, reject yes-man and positional CHECK judges, stop on control errors, and warn on judge refusal resumes',
+  okControl.status === 0 && okControl.output.includes('passed all 7 controls') &&
+    badControl.status === 1 && badControl.output.includes('failed 6 control(s)') &&
+    posControl.status === 1 && posControl.output.includes('mirrored check control') &&
     refusedByControls.status === 1 && ok(badControlRun, 'graded.jsonl') === 0 && refusedByControls.output.includes('stopped: judge controls failed') && refusedByControls.output.includes('0 of 4 jobs finished, 1 failed') &&
-    haltedOnThrownControl.status === 1 && ok(thrownControlRun, 'answers.jsonl') === 1 && haltedOnThrownControl.output.includes('stopped: judge controls failed') && haltedOnThrownControl.output.includes('0 of 4 jobs finished, 1 failed'),
-  `${okControl.output}\n${badControl.output}\n${refusedByControls.output}\n${haltedOnThrownControl.output}`,
+    haltedOnThrownControl.status === 1 && ok(thrownControlRun, 'answers.jsonl') === 1 && haltedOnThrownControl.output.includes('stopped: judge controls failed') && haltedOnThrownControl.output.includes('0 of 4 jobs finished, 1 failed') &&
+    stoppedOnJudgeRefusal.status === 1 &&
+    resumedAfterJudgeRefusal.status === 0 &&
+    resumedAfterJudgeRefusal.output.includes('warning: resuming 1 previously safety-refused slot(s)'),
+  `${okControl.output}\n${badControl.output}\n${posControl.output}\n${refusedByControls.output}\n${haltedOnThrownControl.output}\n${resumedAfterJudgeRefusal.output}`,
 )
 const mtCompare = join(scratch, 'mt-compare')
 const mtRun = bench(['tasks', '--out', mtCompare, '--arm', 'g0', '--arm', 'without-reading-note', '--task', 'note-unopened-lock', '--judge', 'none'])
 const mtHtml = bench(['compare', '--out', mtCompare])
 check(
-  'multi-turn tasks pass wire messages via --settings and show prior turns and reading notes in comparison.html',
+  'multi-turn tasks pass wire messages and <system-reminder> reading notes via --settings and render them in comparison.html',
   mtRun.status === 0 &&
     mtHtml.status === 0 &&
-    readFileSync(join(mtCompare, 'answers.jsonl'), 'utf8').includes('(with prior turns)') &&
+    readFileSync(join(mtCompare, 'answers.jsonl'), 'utf8').includes('(with prior turns) (with reading note)') &&
     readFileSync(join(mtCompare, 'comparison.html'), 'utf8').includes('Stretchtext: no click on a stretch'),
   `${mtRun.output}\n${mtHtml.output}`,
 )
@@ -722,7 +743,7 @@ writeFileSync(
   join(streamProjA, 'sess1.jsonl'),
   [
     JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'First?' } }),
-    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `${plain} ${plain} now.` }] } }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `${plain} ${plain} ago.` }] } }),
     JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Second?' } }),
     JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `${plain} ${plain} yet.` }] } }),
   ].join('\n') + '\n',
@@ -750,10 +771,22 @@ const killedReplay = runKilledAfterMs(
   { STUB_DELAY_MATCH: '\\byet\\.' },
   600,
 )
+const killedReplayTmp = join(scratch, 'replay-tmp')
+mkdirSync(killedReplayTmp, { recursive: true })
+const killedReplayFirstSlow = runKilledAfterMs(
+  REPLAY,
+  ['--slots', streamSlotsFile, '--projects-root', streamProjects, '--concurrency', '2'],
+  { STUB_DELAY_MATCH: '\\bago\\.', TMPDIR: killedReplayTmp },
+  600,
+)
 check(
-  'replay.ts flushes completed slots to stdout before later slow slots finish (surviving Ctrl-C)',
-  killedReplay.stdout.trim().split('\n').filter(Boolean).length === 1 && killedReplay.stdout.includes('"turn":0'),
-  `${killedReplay.stdout}\n${killedReplay.stderr}`,
+  'replay.ts flushes completed slots to stdout on Ctrl-C even when slot 0 is still running, and cleans up TMPDIR',
+  killedReplay.stdout.trim().split('\n').filter(Boolean).length === 1 &&
+    killedReplay.stdout.includes('"turn":0') &&
+    killedReplayFirstSlow.stdout.trim().split('\n').filter(Boolean).length === 1 &&
+    killedReplayFirstSlow.stdout.includes('"turn":1') &&
+    readdirSync(killedReplayTmp).length === 0,
+  `laterSlow=${killedReplay.stdout}\nfirstSlow=${killedReplayFirstSlow.stdout}\ntmp=${readdirSync(killedReplayTmp).join(',')}`,
 )
 
 const haltProj = join(streamProjects, 'proj-halt')
@@ -826,16 +859,38 @@ const killedCoverage = runKilledAfterMs(
   COVERAGE,
   ['--replay', fullReplayFile, '--slots', streamSlotsFile, '--projects-root', streamProjects, '--points-out', streamPtsOut, '--concurrency', '2'],
   { STUB_DELAY_MATCH: '\\byet\\.' },
-  900,
+  1300,
+)
+const badJudgeCov = spawnSync(
+  'node',
+  [COVERAGE, '--replay', fullReplayFile, '--slots', streamSlotsFile, '--projects-root', streamProjects],
+  { encoding: 'utf8', env: { ...process.env, PATH: `${STUB}:${process.env.PATH ?? ''}`, STUB_POSITION_CHECK: '1' } },
+)
+const samePtsFile = join(scratch, 'same-pts.jsonl')
+const samePtsInitial = [
+  JSON.stringify({ key: 'proj-a#sess1#0', points: ['Memory is fast.'] }),
+  JSON.stringify({ key: 'proj-a#sess1#1', points: ['Redis is shared.'] }),
+].join('\n') + '\n'
+writeFileSync(samePtsFile, samePtsInitial)
+const killedSamePtsCov = runKilledAfterMs(
+  COVERAGE,
+  ['--replay', fullReplayFile, '--slots', streamSlotsFile, '--projects-root', streamProjects, '--points-in', samePtsFile, '--points-out', samePtsFile, '--concurrency', '2'],
+  { STUB_DELAY_MATCH: '\\bago\\.' },
+  1300,
 )
 check(
-  'coverage.ts fails upfront on bad --points-out, missing --slots, or missing --points-in keys, and flushes completed pairs before Ctrl-C',
+  'coverage.ts runs 7 judge controls, fails upfront on bad --points-out/--slots/--points-in, preserves --points-in === --points-out across Ctrl-C, and flushes completed later slots',
   badPointsOut.status !== 0 &&
     missingSlotCov.status === 1 &&
     missingPointsCov.status === 1 &&
+    badJudgeCov.status === 1 &&
+    badJudgeCov.stderr.includes('judge controls failed') &&
     killedCoverage.stdout.trim().split('\n').filter(Boolean).length === 2 &&
-    existsSync(streamPtsOut) && readFileSync(streamPtsOut, 'utf8').includes('proj-a#sess1#0'),
-  `badPointsOut=${badPointsOut.status}\nmissingSlot=${missingSlotCov.stderr}\nmissingPoints=${missingPointsCov.stderr}\nkilledCov=${killedCoverage.stdout}`,
+    existsSync(streamPtsOut) && readFileSync(streamPtsOut, 'utf8').includes('proj-a#sess1#0') &&
+    killedSamePtsCov.stdout.trim().split('\n').filter(Boolean).length === 2 &&
+    killedSamePtsCov.stdout.includes('"turn":1') &&
+    readFileSync(samePtsFile, 'utf8') === samePtsInitial,
+  `badPointsOut=${badPointsOut.status}\nmissingSlot=${missingSlotCov.stderr}\nmissingPoints=${missingPointsCov.stderr}\nbadJudge=${badJudgeCov.stderr}\nkilledCov=${killedCoverage.stdout}\nsamePtsCov=${killedSamePtsCov.stdout}\nsamePtsAfter=${readFileSync(samePtsFile, 'utf8')}`,
 )
 
 // report.ts input validation, provenance line, and complete CSV recomputability across Replay, Coverage, and Native.
@@ -880,19 +935,58 @@ writeFileSync(
     .join('\n') + '\n',
 )
 const otherRewriteCovReport = spawnSync('node', [REPORT, '--replay', otherRewriteReplayFile, '--coverage', fullCovFile, '--native', nativeSampleFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
-const validReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--coverage', fullCovFile, '--native', nativeSampleFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
+const staleStoredReplayFile = join(scratch, 'stale-stored-replay.jsonl')
+writeFileSync(
+  staleStoredReplayFile,
+  readFileSync(fullReplayFile, 'utf8')
+    .trim()
+    .split('\n')
+    .map(l => {
+      const row = JSON.parse(l) as Record<string, unknown>
+      delete row.counter
+      return JSON.stringify({ ...row, original: 999, recall: 0.5 })
+    })
+    .join('\n') + '\n',
+)
+const recomputedFromTranscriptsReport = spawnSync(
+  'node',
+  [REPORT, '--replay', staleStoredReplayFile, '--coverage', fullCovFile, '--native', nativeSampleFile, '--projects-root', streamProjects, '--out-md', outMdPath, '--out-csv', outCsvPath],
+  { encoding: 'utf8' },
+)
+const recomputedMd = readFileSync(outMdPath, 'utf8')
+const orphanReplayFile = join(scratch, 'orphan-replay.jsonl')
+writeFileSync(
+  orphanReplayFile,
+  readFileSync(staleStoredReplayFile, 'utf8')
+    .trim()
+    .split('\n')
+    .map(l => JSON.stringify({ ...(JSON.parse(l) as Record<string, unknown>), project: 'no-local-transcript' }))
+    .join('\n') + '\n',
+)
+const orphanReport = spawnSync(
+  'node',
+  [REPORT, '--replay', orphanReplayFile, '--coverage', 'none', '--native', 'none', '--out-md', join(scratch, 'orphan.md'), '--out-csv', join(scratch, 'orphan.csv')],
+  { encoding: 'utf8' },
+)
+const validReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--coverage', fullCovFile, '--native', nativeSampleFile, '--projects-root', streamProjects, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
 const csvLines = existsSync(outCsvPath) ? readFileSync(outCsvPath, 'utf8').trim().split('\n') : []
 const csvParsed = csvLines.slice(1).map(l => l.split(','))
 const csvCovSkim = csvParsed.filter(cols => cols[0] === 'coverage' && cols[10] === 'skim')
 const csvNative = csvParsed.filter(cols => cols[0] === 'native')
 const csvNativeNoted = csvNative.filter(cols => cols[8] !== '')
 check(
-  'report.ts refuses partial flag overrides, missing files, slot mismatches, and coverage from another rewrite, names its input flags, and writes recomputable CSV rows',
+  'report.ts refuses partial flag overrides, missing files, slot mismatches, and coverage from another rewrite, recomputes original/recall from transcripts or warns honestly, and writes recomputable CSV rows',
   partialOverrideReport.status === 1 &&
     missingCovReport.status === 1 &&
     mismatchedCovReport.status === 1 &&
     otherRewriteCovReport.status === 1 &&
     otherRewriteCovReport.stderr.includes('does not match the rewrite text') &&
+    recomputedFromTranscriptsReport.status === 0 &&
+    !recomputedMd.includes('1998') &&
+    recomputedMd.includes('lowest 100%') &&
+    orphanReport.status === 0 &&
+    orphanReport.stderr.includes('holds stored original/recall counts from an earlier counter') &&
+    readFileSync(join(scratch, 'orphan.md'), 'utf8').includes('stored when the replay file was written') &&
     validReport.status === 0 &&
     readFileSync(outMdPath, 'utf8').includes('--replay') &&
     csvParsed.filter(cols => cols[0] === 'replay').length === 2 &&

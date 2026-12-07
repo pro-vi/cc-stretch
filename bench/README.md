@@ -129,10 +129,10 @@ bun bench/ab.ts tasks-report --out bench/out/<run>
 bun bench/ab.ts override --out bench/out/<run> --arm no-length-rule --repeat 1 --task cache-options --rule items-stay-visible --holds true --reason "<why the rule is wrong here>"
 ```
 
-`check-judge` checks the judge model against six known controls (complete answer, missing point,
-forbidden claim, reader-notes point check, and mirrored gist-vs-label orderings), and grading runs
-in `ab.ts` and `resend.ts` run the same six controls automatically before writing grades. Tasks in
-`tasks.ts` can also carry `turns` (earlier user and assistant turns,
+`check-judge` checks the judge model against seven known controls (complete answer, missing point,
+forbidden claim, mirrored reader-notes point checks, and mirrored gist-vs-label orderings), and
+grading runs in `ab.ts`, `resend.ts`, and `coverage.ts` run the same seven controls automatically
+before writing grades. Tasks in `tasks.ts` can also carry `turns` (earlier user and assistant turns,
 with optional `opened` short forms that attach the plugin's `<system-reminder>` reading note on the
 wire via `CLAUDE_CODE_EXTRA_BODY`, checked under Claude Code 2.1.334) to test reading-note repetition
 and multi-turn session habits. `tasks-report` splits both layout rules and must-know point coverage
@@ -276,15 +276,16 @@ guide replaces the plugin's when it does better there. Three steps:
    since the trial started:
 
    ```
-   bun bench/live.ts --since <the trial's first day> --guide candidate=<file> --target label --min-sessions 30 --margin 5 ~/.claude/projects/*/*.jsonl
+   bun bench/live.ts --since <the trial's first day> [--until <the trial's last day>] --guide candidate=<file> --labels bench/out/trial-labels.jsonl --judge sonnet --target label --min-sessions 30 --margin 5 ~/.claude/projects/*/*.jsonl
    ```
 
    `--since` leaves out every session whose first reply was written before that day (UTC), its
    later replies too: the trial splits the sessions begun under its setting, and an older one is
-   on neither side. With `--sessions` the command prints only how many sessions each guide has
-   and each rate can be taken over, which tells when the trial has them. Where the rate written
-   down is the label rate, add `--labels <file> --judge <model>`. A variant from `guides.ts` is
-   named without `--guide`. The output calls the plugin's own guide
+   on neither side. `--until` leaves out sessions and later replies written after that day (UTC), so
+   sessions that continue after a trial closes do not shift its count. With `--sessions` the command
+   prints only how many sessions each guide has and each rate can be taken over, which tells when
+   the trial has them. Where the rate written down is a layout rule rather than `label`, omit
+   `--labels` and `--judge`. A variant from `guides.ts` is named without `--guide`. The output calls the plugin's own guide
    `shipped`, and a guide it has no name for `unnamed`. Each other guide's difference is taken from
    `shipped`, or from the guide `--against` names. Each model is counted on its own.
 
@@ -300,11 +301,11 @@ The candidate is adopted when, on a model with at least `--min-sessions` session
 (default 30) and saved label verdicts for every eligible link when `--labels` is used, the whole
 95% interval of the target rate's difference lies below zero (`high < 0`), and every other powered
 rate's upper 95% bound lies at or below `+<margin>` points (`high <= margin`, default `+5` points —
-testing non-inferiority rather than waiting for `low > 0` proved harm, and flooring small-sample
-candidate rates by the session-cluster unseen-failure bound `1 - (1 - candRate) * 0.05^(1/S) - baseRate`
-so correlated replies inside a session are never treated as independent trials, zero-failure and
-rare-failure samples stay strictly monotone, and at least 59 candidate sessions are required to rule
-out `+5` points against a `0%` baseline). Rare rates below `--min-sessions` fail if their observed
+testing non-inferiority rather than waiting for `low > 0` proved harm, and flooring each guardrail's
+upper bound by `min(1, candRate + (1 - 0.05^(1/S))) - baseRate` across `S` candidate sessions so
+correlated replies inside a session are never treated as independent trials, zero-failure and
+equal-rate samples require at least 59 candidate sessions to rule out `+5` points, and non-positive
+differences above `+5` points are reported as thin/underpowered samples rather than broken guards). Rare rates below `--min-sessions` fail if their observed
 difference exceeds `+<margin>` points and are otherwise named explicitly on the verdict line.
 Otherwise the plugin's guide stays. Either way, clear the setting.
 

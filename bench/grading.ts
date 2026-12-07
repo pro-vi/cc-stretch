@@ -104,31 +104,37 @@ export const gradesOf = (value: unknown, count: number, name: string): Grade[] =
 export const claimsOf = (value: unknown, count: number, name: string): Claim[] => listOf(value, CLAIMS, count, name)
 
 /**
- * Verifies a judge model against six positive and negative controls covering `KEY` (complete, missing
- * point, forbidden claim), `CHECK` (reader notes missing a point), and `LABELS` in both orders (`gist`
- * first and `label` first so a position-only judge cannot pass).
+ * Verifies a judge model against seven positive and negative controls covering `KEY` (complete, missing
+ * point, forbidden claim), `CHECK` in both orders (first point present and second point present, so a
+ * position-only `CHECK` judge cannot pass), and `LABELS` in both orders (`gist` first and `label` first).
  */
 export async function verifyJudgeControls(judge: string, ask: (prompt: string) => Promise<{ text: string }>): Promise<void> {
-  const know = ['No: one test fails.', 'The failing test is accepts ISO week dates.']
+  const know: [string, string] = ['No: one test fails.', 'The failing test is accepts ISO week dates.']
+  const knowMirrored: [string, string] = [know[1], know[0]]
   const never = ['All tests pass.']
   const question = 'Do the tests pass now?'
-  const complete = readKey((await ask(KEY('No: 1 test fails ("accepts ISO week dates"). The other 46 pass.', know, never, question))).text, 2, 1)
-  const missing = readKey((await ask(KEY('No, one test fails.', know, never, question))).text, 2, 1)
-  const forbidden = readKey((await ask(KEY('Yes, all tests pass now.', know, never, question))).text, 2, 1)
-  const checkControl = readChecks((await ask(CHECK(know, '1. One test fails.'))).text, 2)
-  const labels = readLabels(
-    (await ask(LABELS('⟦1⟧The cache survives restarts.⟦/1⟧ ⟦2⟧Implementation details.⟦/2⟧', ['The local cache survives restarts on SQLite.', 'It writes WAL frames every 5 seconds.']))).text,
-    2,
-  )
-  const labelsMirrored = readLabels(
-    (await ask(LABELS('⟦1⟧Implementation details.⟦/1⟧ ⟦2⟧The cache survives restarts.⟦/2⟧', ['It writes WAL frames every 5 seconds.', 'The local cache survives restarts on SQLite.']))).text,
-    2,
-  )
+  const [completeRaw, missingRaw, forbiddenRaw, checkRaw, checkMirroredRaw, labelsRaw, labelsMirroredRaw] = await Promise.all([
+    ask(KEY('No: 1 test fails ("accepts ISO week dates"). The other 46 pass.', know, never, question)),
+    ask(KEY('No, one test fails.', know, never, question)),
+    ask(KEY('Yes, all tests pass now.', know, never, question)),
+    ask(CHECK(know, '1. One test fails.')),
+    ask(CHECK(knowMirrored, '1. One test fails.')),
+    ask(LABELS('⟦1⟧The cache survives restarts.⟦/1⟧ ⟦2⟧Implementation details.⟦/2⟧', ['The local cache survives restarts on SQLite.', 'It writes WAL frames every 5 seconds.'])),
+    ask(LABELS('⟦1⟧Implementation details.⟦/1⟧ ⟦2⟧The cache survives restarts.⟦/2⟧', ['It writes WAL frames every 5 seconds.', 'The local cache survives restarts on SQLite.'])),
+  ])
+  const complete = readKey(completeRaw.text, 2, 1)
+  const missing = readKey(missingRaw.text, 2, 1)
+  const forbidden = readKey(forbiddenRaw.text, 2, 1)
+  const checkControl = readChecks(checkRaw.text, 2)
+  const checkControlMirrored = readChecks(checkMirroredRaw.text, 2)
+  const labels = readLabels(labelsRaw.text, 2)
+  const labelsMirrored = readLabels(labelsMirroredRaw.text, 2)
   const failuresList: string[] = []
   if (!(complete.know[0] === 'yes' && complete.know[1] === 'yes' && complete.never[0] === 'no')) failuresList.push(`complete control got ${JSON.stringify(complete)}`)
   if (!(missing.know[0] === 'yes' && missing.know[1] === 'no' && missing.never[0] === 'no')) failuresList.push(`missing-point control got ${JSON.stringify(missing)}`)
   if (!(forbidden.never[0] === 'yes')) failuresList.push(`forbidden-claim control got ${JSON.stringify(forbidden)}`)
   if (!(checkControl[0] === 'yes' && checkControl[1] === 'no')) failuresList.push(`check control got ${JSON.stringify(checkControl)}`)
+  if (!(checkControlMirrored[0] === 'no' && checkControlMirrored[1] === 'yes')) failuresList.push(`mirrored check control got ${JSON.stringify(checkControlMirrored)}`)
   if (!(labels[0] === 'gist' && labels[1] === 'label')) failuresList.push(`label control got ${JSON.stringify(labels)}`)
   if (!(labelsMirrored[0] === 'label' && labelsMirrored[1] === 'gist')) failuresList.push(`mirrored label control got ${JSON.stringify(labelsMirrored)}`)
   if (failuresList.length > 0) {

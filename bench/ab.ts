@@ -3,7 +3,7 @@
 // its stretches add words around the short form, how many short forms are only labels (also among
 // the links that hide sections or a list, and the one that hides the closing status block), and how
 // many of the reply's must-know points a blind reader of the shortest version still takes away.
-//   bun bench/ab.ts check-judge [--judge sonnet]                               checks the judge on 6 controls
+//   bun bench/ab.ts check-judge [--judge sonnet]                               checks the judge on 7 controls
 //   bun bench/ab.ts corpus --per-project 15 <~/.claude/projects/<dir>>...      freezes bench/out/corpus.jsonl
 //   bun bench/ab.ts run --out <dir> --arm <variant>... [--repeats 3] [--writer opus]
 //                        [--judge sonnet|none] [--effort <level>] [--concurrency 4] [--limit n]
@@ -405,14 +405,18 @@ function corpusReplies(): Reply[] {
  * changed. Sets exit 1 unless every job finished, so an incomplete run is never mistaken for a
  * finished one, and says whether it stopped.
  */
-function warnRetriedRefusals(priorRows: unknown[], settledKeys: { has(key: string): boolean }): void {
+function warnRetriedRefusals(
+  batches: readonly { priorRows: unknown[]; settledKeys: { has(key: string): boolean }; key?: (row: unknown) => string }[],
+): void {
   const retried = new Set<string>()
-  for (const row of priorRows) {
-    if (get(row, 'status') === 'error' && /safety classifier|safeguards flagged/i.test(String(get(row, 'reason') ?? ''))) {
-      const k = keyOf(row)
-      if (!settledKeys.has(k)) retried.add(k)
+  batches.forEach(({ priorRows, settledKeys, key = keyOf }, idx) => {
+    for (const row of priorRows) {
+      if (get(row, 'status') === 'error' && /safety classifier|safeguards flagged/i.test(String(get(row, 'reason') ?? ''))) {
+        const k = key(row)
+        if (!settledKeys.has(k)) retried.add(`${idx}:${k}`)
+      }
     }
-  }
+  })
   if (retried.size > 0) {
     console.error(`warning: resuming ${retried.size} previously safety-refused slot(s); they will be sent again`)
   }
@@ -472,7 +476,15 @@ async function runAll() {
   const judged = new Set(judgedRows.filter(isOk).map(keyOf))
   const isGrading = judge !== 'none'
   const settled = isGrading ? judged : rewrites
-  warnRetriedRefusals(rewriteRows, rewrites)
+  warnRetriedRefusals([
+    { priorRows: rewriteRows, settledKeys: rewrites },
+    ...(isGrading
+      ? [
+          { priorRows: pointRows, settledKeys: points, key: (row: unknown) => String(get(row, 'id') ?? '') },
+          { priorRows: judgedRows, settledKeys: judged },
+        ]
+      : []),
+  ])
   let controlCheck: Promise<void> | undefined = judged.size > 0 ? Promise.resolve() : undefined
   noteModels('writer', rewriteRows)
   noteModels('judge', [...pointRows, ...judgedRows])
@@ -554,7 +566,10 @@ async function runTasks() {
   const graded = new Set(gradedRows.filter(isOk).map(keyOf))
   const isGrading = judge !== 'none'
   const settled = isGrading ? graded : answers
-  warnRetriedRefusals(answerRows, answers)
+  warnRetriedRefusals([
+    { priorRows: answerRows, settledKeys: answers },
+    ...(isGrading ? [{ priorRows: gradedRows, settledKeys: graded }] : []),
+  ])
   let controlCheck: Promise<void> | undefined = graded.size > 0 ? Promise.resolve() : undefined
   noteModels('writer', answerRows)
   noteModels('judge', gradedRows)
@@ -903,8 +918,8 @@ function report() {
 }
 
 /**
- * Runs the six judge controls (`KEY`, `CHECK`, and mirrored `LABELS`), stopping job dispatch on any
- * control failure or call error so remaining slots are not wasted under a broken judge.
+ * Runs the seven judge controls (`KEY`, mirrored `CHECK`, and mirrored `LABELS`), stopping job dispatch
+ * on any control failure or call error so remaining slots are not wasted under a broken judge.
  */
 async function ensureJudgeControls(judge: string): Promise<void> {
   try {
@@ -922,7 +937,7 @@ async function checkJudge() {
   } catch (error) {
     return fail(messageOf(error))
   }
-  console.log(`judge ${judge} passed all 6 controls (complete, missing-point, forbidden-claim, reader-check, gist-vs-label, mirrored-label)`)
+  console.log(`judge ${judge} passed all 7 controls (complete, missing-point, forbidden-claim, reader-check, mirrored-reader-check, gist-vs-label, mirrored-label)`)
 }
 
 await chosen.run()

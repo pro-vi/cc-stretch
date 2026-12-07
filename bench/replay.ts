@@ -127,7 +127,8 @@ if (slotsFile !== undefined) {
 }
 
 // Output order matches the sampled order, not API completion order, while flushing contiguous completed
-// slots immediately so Ctrl-C or an upstream failure preserves finished work.
+// slots immediately (and any non-contiguous completed slots on SIGINT/SIGTERM) so an interrupt or an
+// upstream failure preserves finished work and cleans up its temporary folder.
 const outputs: (string | undefined)[] = new Array(planned.length)
 let cursor = 0
 const flush = () => {
@@ -137,6 +138,19 @@ const flush = () => {
     cursor += 1
   }
 }
+const onInterrupt = (code: number) => {
+  flush()
+  for (let j = cursor; j < outputs.length; j++) {
+    const line = outputs[j]
+    if (line !== undefined && line !== '') console.log(line)
+  }
+  cursor = outputs.length
+  rmSync(BLANK, { recursive: true, force: true })
+  process.exit(code)
+}
+process.once('SIGINT', () => onInterrupt(130))
+process.once('SIGTERM', () => onInterrupt(143))
+
 let next = 0
 let consecutiveFailures = 0
 let halted = false
@@ -153,7 +167,7 @@ try {
       const { project, turn } = item
       const plainOriginal = render(turn.reply, 'all')
       const original = words(plainOriginal)
-      const row = { source: 'replay', project, session: turn.session, turn: turn.index, original }
+      const row = { source: 'replay', project, session: turn.session, turn: turn.index, original, counter: 'clause-v1' }
       if (original < MIN_WORDS) {
         outputs[i] = JSON.stringify({ ...row, skim: original, full: original, rewritten: false, recall: 1 })
         flush()
