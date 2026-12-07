@@ -2,11 +2,12 @@
 //   skim  every stretch closed: the reply as it first appears
 //   full  every stretch open: everything the model wrote
 //   read  the stretches the reader actually opened, and nothing else
-import { drawnAs, parse, stretches } from '../hooks/parse.ts'
+import { drawnAs, parse } from '../hooks/parse.ts'
 import type { Segment, Stretch } from '../hooks/parse.ts'
 
 /** The reply's text with the stretches whose short form is in `opened` open (all of them for 'all'). */
 export function render(reply: string, opened: ReadonlySet<string> | 'all'): string {
+  if (!reply.includes('{{')) return reply
   return draw(parse(reply), opened)
 }
 
@@ -44,12 +45,12 @@ export function marked(text: string): { skim: string; longs: string[] } {
 }
 
 /** The words under which a reply needs no stretch by the guide's last bullet. */
-export const MIN_WORDS = 40
+export const SHORT_WORDS = 40
 
 /** The words from which a reply counts as long: well past the "one to three short sentences" the guide leaves unstretched. */
 export const LONG_WORDS = 150
 
-/** A rewrite keeping less of the original's content words than this is broken (a refusal, a summary), not shorter, and is not judged. */
+/** A rewrite keeping less of the original's content words, CJK characters, and clause-bound numbers and negations than this is broken (a refusal, a summary), not shorter, and is not judged. */
 export const VALID_RECALL = 0.9
 
 /**
@@ -69,23 +70,14 @@ export function isRefusal(text: string): boolean {
   )
 }
 
-/**
- * Whether any system prompt in `systems` marks an automated E2E check (`recorded product test` in
- * `film/e2e/`) or release-film take (`recorded product demo` in `film/`), rather than a working session.
- */
-export function isRecordedProductSession(systems: Iterable<string>): boolean {
-  for (const system of systems) {
-    if (/This session is a recorded product (?:test|demo)\b/.test(system) || system.includes('product test')) return true
-  }
-  return false
-}
-
 const UNSPACED_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}]/u
 const CJK_NEGATION = /[不没沒無无未非勿莫别別]/u
 const SEGMENTED_SCRIPT = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 const UNSPACED_ANY = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 const UNSPACED_RUN = new RegExp(`${UNSPACED_ANY.source}+`, 'gu')
-const CLAUSE_OR_TOKEN = /[.!?\n;,—–]+|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}]|\p{N}+(?:[.:/]\p{N}+)*|[\p{L}\p{N}_'-]+/gu
+const CLAUSE_PUNCT = /^[.!?\n;,—–。！？；，]+$/
+const GROUPED_NUM = /^\p{N}{1,3}(?:,\p{N}{3})+(?:\.\p{N}+)?$/u
+const CLAUSE_OR_TOKEN = /[.!?\n;,—–。！？；，]+|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}]|\p{N}{1,3}(?:,\p{N}{3})+(?:\.\p{N}+)?|\p{N}+(?:[.:/]\p{N}+)*|[\p{L}\p{N}_'-]+/gu
 const WORD_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'word' })
 const SHORT_NEGATIONS = new Set(['no', 'not', 'nor', 'off'])
 const CLAUSE_CONJUNCTIONS = new Set(['and', 'or', 'but', 'versus', 'vs'])
@@ -108,19 +100,21 @@ type CriticalOccurrence = { token: string; anchors: Set<string> }
 function recallParts(text: string): { units: Set<string>; critical: CriticalOccurrence[] } {
   const lower = text.toLowerCase()
   const units = new Set<string>()
-  if (SEGMENTED_SCRIPT.test(lower)) {
+  const hasSegmented = SEGMENTED_SCRIPT.test(lower)
+  if (hasSegmented) {
     for (const seg of WORD_SEGMENTER.segment(lower)) {
       if (seg.isWordLike && SEGMENTED_SCRIPT.test(seg.segment)) units.add(seg.segment)
     }
   }
-  const withoutSegmented = lower.replace(/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu, ' ')
+  const withoutSegmented = hasSegmented ? lower.replace(/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu, ' ') : lower
   type ClauseItem = { token: string; isUnspaced: boolean; isNum: boolean; isNeg: boolean }
   const clauses: ClauseItem[][] = [[]]
-  for (const token of withoutSegmented.match(CLAUSE_OR_TOKEN) ?? []) {
-    if (/^[.!?\n;,—–]+$/.test(token) || CLAUSE_CONJUNCTIONS.has(token)) {
+  for (const rawToken of withoutSegmented.match(CLAUSE_OR_TOKEN) ?? []) {
+    if (CLAUSE_PUNCT.test(rawToken) || CLAUSE_CONJUNCTIONS.has(rawToken)) {
       if ((clauses.at(-1)?.length ?? 0) > 0) clauses.push([])
       continue
     }
+    const token = GROUPED_NUM.test(rawToken) ? rawToken.replaceAll(',', '') : rawToken
     const isUnspaced = UNSPACED_CHAR.test(token)
     const isNum = !isUnspaced && /\p{N}/u.test(token)
     const isNeg = isUnspaced ? CJK_NEGATION.test(token) : SHORT_NEGATIONS.has(token)
@@ -137,20 +131,14 @@ function recallParts(text: string): { units: Set<string>; critical: CriticalOccu
       const item = clause[i]
       if (item === undefined || (!item.isNum && !item.isNeg)) continue
       const anchors = new Set<string>()
-      for (let l = i - 1, found = 0; l >= 0 && found < 2; l--) {
-        if (item.isNum && clause[l]?.isNum) break
-        const w = informative[l]
-        if (w !== undefined) {
-          anchors.add(w)
-          found += 1
-        }
-      }
-      for (let r = i + 1, found = 0; r < clause.length && found < 2; r++) {
-        if (item.isNum && clause[r]?.isNum) break
-        const w = informative[r]
-        if (w !== undefined) {
-          anchors.add(w)
-          found += 1
+      for (const step of [-1, 1] as const) {
+        for (let k = i + step, found = 0; k >= 0 && k < clause.length && found < 2; k += step) {
+          if (item.isNum && clause[k]?.isNum) break
+          const w = informative[k]
+          if (w !== undefined) {
+            anchors.add(w)
+            found += 1
+          }
         }
       }
       critical.push({ token: item.token, anchors })
@@ -161,9 +149,10 @@ function recallParts(text: string): { units: Set<string>; critical: CriticalOccu
 
 /** How many of the original's content words, CJK characters, and clause-bound numbers and negations the full rewrite keeps. */
 export function recall(original: string, full: string): number {
-  const before = recallParts(original), after = recallParts(full)
+  const before = recallParts(original)
   const total = before.units.size + before.critical.length
   if (total === 0) return 1
+  const after = recallParts(full)
   const keptUnits = [...before.units].filter(w => after.units.has(w)).length
   const used = new Set<number>()
   let keptCritical = 0
@@ -212,17 +201,30 @@ export function measure(reply: string, opened?: ReadonlySet<string>): Measure {
   return opened === undefined ? { skim, full } : { skim, full, read: words(render(reply, opened)) }
 }
 
+/** Deterministic [0, 1) generator (mulberry32), shared across session bootstrap intervals. */
+export function seeded(seed: number): () => number {
+  let state = seed
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32
+  }
+}
+
 /**
  * The reader's opened stretch names from a reading note (`hooks/register.tsx`): `opened "a", "b". They did not open "c".`
- * or `no click on a stretch of your last reply was recorded` (written as `opened no stretch` before 0.5.2).
- * Quotes inside a stretch name are unescaped in the note, so items split on `", "` rather than every `"`;
- * when `knownNames` are given, names that themselves contain `", "` match whole before falling back to `", "`.
+ * or `no click on a stretch of your last reply was recorded` (written as `opened no stretch` in 0.1.0). From 0.5.2 a
+ * stretch with no words of its own, such as a lone period, is named with its lead-in words (`"It merged."`), which
+ * `shortsNamed` in `bench/opened.ts` maps back to its short form. Quotes inside a stretch name are unescaped in the note,
+ * so items split on `", "` rather than every `"`; when `knownNames` are given, names holding `", "` match whole first.
  */
 export function openedFrom(note: string, knownNames?: Iterable<string>): Set<string> {
-  if (/opened no stretch|^Stretchtext: no click on a stretch/.test(note)) return new Set()
   const raw = /opened ("[\s\S]*?")(?:\. They did not open "[\s\S]*"\.$|\.$)/.exec(note)?.[1] ?? ''
-  if (raw.length < 2 || !raw.startsWith('"') || !raw.endsWith('"')) return new Set()
-  const known = knownNames === undefined ? [] : [...new Set([...knownNames].map(s => s.trim()))].sort((a, b) => b.length - a.length)
+  const known =
+    knownNames === undefined || !raw.includes('", "')
+      ? []
+      : [...new Set([...knownNames].map(s => s.trim()))].sort((a, b) => b.length - a.length)
   const found = new Set<string>()
   let pos = 0
   while (pos < raw.length) {

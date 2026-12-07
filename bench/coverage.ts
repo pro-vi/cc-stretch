@@ -4,19 +4,18 @@
 // write down what they were told, and an independent checker scores each reader's notes against the
 // frozen point list without seeing the original reply or the other reader's notes.
 //   node bench/coverage.ts [--per-project 5] [--replay bench/out/replay.jsonl] [--reader opus] [--judge opus] > bench/out/coverage.jsonl
-import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { hash } from 'node:crypto'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { CHECK, claudeArgs, POINTS, pointsOf, READ, readChecks, readPoints, resultOf, verifyJudgeControls } from './grading.ts'
+import { CHECK, POINTS, pointsOf, READ, readChecks, readPoints, verifyJudgeControls } from './grading.ts'
 import type { Grade } from './grading.ts'
-import { isRefusal, recall, render, VALID_RECALL } from './measure.ts'
-import { turnsOf } from './transcripts.ts'
-import type { Turn } from './transcripts.ts'
+import { messageOf } from './manifest.ts'
+import { recall, render, VALID_RECALL } from './measure.ts'
+import { askClaude, intFlag, positiveIntFlag, runStreamingSlots, withTempDir } from './runner.ts'
+import { projectsRoots, readSlot, sampleSeeded, slotKey, turnLookup } from './transcripts.ts'
+import type { Slot } from './transcripts.ts'
 
-const MAX_FAILURES = 8
 const { values } = parseArgs({
   options: {
     'per-project': { type: 'string' },
@@ -27,80 +26,42 @@ const { values } = parseArgs({
     'points-in': { type: 'string' },
     'points-out': { type: 'string' },
     reader: { type: 'string' },
-    model: { type: 'string' },
     judge: { type: 'string' },
     'projects-root': { type: 'string' },
   },
 })
-const intOption = (raw: string | undefined, fallback: number) => (raw === undefined ? fallback : Number(raw))
-const perProject = intOption(values['per-project'], 5)
-const seed = intOption(values.seed, 11)
-const concurrency = intOption(values.concurrency, 3)
+const perProject = positiveIntFlag(values['per-project'], 5, 'per-project')
+const seed = intFlag(values.seed, 11, 'seed')
+const concurrency = positiveIntFlag(values.concurrency, 3, 'concurrency')
 const replayPath = values.replay ?? new URL('./out/replay.jsonl', import.meta.url).pathname
 const slotsFile = values.slots
 const pointsInFile = values['points-in']
 const pointsOutFile = values['points-out']
-const readerModel = values.reader ?? values.model ?? 'opus'
+const readerModel = values.reader ?? 'opus'
 const judgeModel = values.judge ?? readerModel
-const projectsRoot = values['projects-root'] ?? `${homedir()}/.claude/projects`
 
-type Replayed = { project: string; session: string; turn: number; rewritten: boolean; text?: string }
-const replayed = readFileSync(replayPath, 'utf8').split('\n').filter(Boolean)
-  .map(line => JSON.parse(line) as Replayed).filter(r => r.rewritten && r.text !== undefined)
+type Replayed = Slot & { text: string }
 
-const BLANK = mkdtempSync(join(tmpdir(), 'cc-stretch-coverage-'))
-
-function ask(model: string, prompt: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = execFile('claude', claudeArgs(model, prompt, {}), { maxBuffer: 1 << 26, timeout: 900000, cwd: BLANK }, (error, stdout, stderr) => {
-      try {
-        const { text } = resultOf(stdout)
-        if (isRefusal(text)) throw new Error('stopped by a safety classifier')
-        resolve(text)
-      } catch (parsing) {
-        if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-          reject(new Error('its output passed the buffer limit'))
-          return
-        }
-        if (error?.killed === true && error.signal === 'SIGTERM') {
-          reject(new Error('killed after the time limit'))
-          return
-        }
-        const message = parsing instanceof Error ? parsing.message : String(parsing)
-        const extra = error !== null && stderr.trim() !== '' ? `: ${stderr.trim().split('\n')[0]}` : ''
-        reject(new Error(`${message}${extra}`))
-      }
-    })
-    child.stdin?.end()
-  })
-}
-
-function random(state: number) {
-  return () => ((state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32)
-}
-
-function tally(verdicts: Grade[]) {
-  return {
-    points: verdicts.length,
-    yes: verdicts.filter(v => v === 'yes').length,
-    partly: verdicts.filter(v => v === 'partly').length,
-    verdicts,
-  }
-}
-
-const slotKey = (r: { project: string; session: string; turn: number }) => `${r.project}#${r.session}#${r.turn}`
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
-
-type Slot = { project: string; session: string; turn: number }
-function readSlot(line: string): Slot {
+function readReplayed(line: string, index: number): Replayed | undefined {
   const raw: unknown = JSON.parse(line)
-  if (typeof raw !== 'object' || raw === null) throw new Error('--slots row is not an object')
-  const project = Reflect.get(raw, 'project'), session = Reflect.get(raw, 'session'), turn = Reflect.get(raw, 'turn')
-  if (typeof project !== 'string' || typeof session !== 'string' || !Number.isInteger(turn)) {
-    throw new Error('--slots row wants string project, string session, and integer turn')
+  if (typeof raw !== 'object' || raw === null) throw new Error(`${replayPath} line ${index + 1} is not an object`)
+  const rewritten = Reflect.get(raw, 'rewritten')
+  if (typeof rewritten !== 'boolean') throw new Error(`${replayPath} line ${index + 1} wants boolean rewritten`)
+  if (!rewritten) return undefined
+  const project = Reflect.get(raw, 'project'), session = Reflect.get(raw, 'session'), turn = Reflect.get(raw, 'turn'), text = Reflect.get(raw, 'text')
+  if (typeof project !== 'string' || typeof session !== 'string' || !Number.isInteger(turn) || typeof text !== 'string') {
+    throw new Error(`${replayPath} line ${index + 1} wants string project, string session, integer turn, and string text`)
   }
-  return { project, session, turn: Number(turn) }
+  return { project, session, turn: Number(turn), text }
 }
+
+const replayed = readFileSync(replayPath, 'utf8')
+  .split('\n')
+  .filter(Boolean)
+  .flatMap((line, i) => {
+    const row = readReplayed(line, i)
+    return row === undefined ? [] : [row]
+  })
 
 let sample: Replayed[]
 if (slotsFile !== undefined) {
@@ -115,7 +76,6 @@ if (slotsFile !== undefined) {
   const missingInReplay = wanted.filter(s => !byKey.has(slotKey(s))).map(slotKey)
   if (missingInReplay.length > 0) {
     console.error(`--slots ${slotsFile}: ${missingInReplay.length} slot(s) missing from ${replayPath}: ${missingInReplay.join(', ')}`)
-    rmSync(BLANK, { recursive: true, force: true })
     process.exit(1)
   }
   sample = wanted.flatMap(s => byKey.get(slotKey(s)) ?? [])
@@ -125,13 +85,7 @@ if (slotsFile !== undefined) {
   sample = [...byProject.entries()].flatMap(([, rows]) => {
     // Deterministic sort by session and turn before seeded shuffle, independent of replay completion order.
     const sorted = [...rows].sort((a, b) => a.session.localeCompare(b.session) || a.turn - b.turn)
-    const pick = random(seed)
-    for (let i = sorted.length - 1; i > 0; i--) {
-      const j = Math.floor(pick() * (i + 1))
-      const a = sorted[i], b = sorted[j]
-      if (a !== undefined && b !== undefined) [sorted[i], sorted[j]] = [b, a]
-    }
-    return sorted.slice(0, perProject)
+    return sampleSeeded(sorted, seed, perProject)
   })
 }
 
@@ -147,156 +101,100 @@ if (pointsInFile !== undefined) {
   const missingPoints = sample.map(slotKey).filter(k => !savedPoints.has(k))
   if (missingPoints.length > 0) {
     console.error(`--points-in ${pointsInFile} is missing ${missingPoints.length} sampled slot(s): ${missingPoints.join(', ')}`)
-    rmSync(BLANK, { recursive: true, force: true })
     process.exit(1)
   }
 }
 
-// In --slots mode, verify every transcript turn and content-recall check upfront before any model call.
-const turnCache = new Map<string, Turn[]>()
-const readTurn = (r: Replayed): Turn | undefined => {
-  const file = `${projectsRoot}/${r.project}/${r.session}.jsonl`
-  let list = turnCache.get(file)
-  if (list === undefined) {
-    list = turnsOf(file)
-    turnCache.set(file, list)
-  }
-  return list.find(t => t.index === r.turn)
-}
-if (slotsFile !== undefined) {
+type ResolvedSlot = { r: Replayed; prompt: string; plainOriginal: string }
+const resolved: ResolvedSlot[] = (() => {
+  const findTurn = turnLookup(projectsRoots(values['projects-root']))
+  const list: ResolvedSlot[] = []
   const unresolvable: string[] = []
+  const skip = (r: Replayed, why: string) => (slotsFile !== undefined ? unresolvable.push(slotKey(r)) : console.error(why))
   for (const r of sample) {
     try {
-      const turn = readTurn(r)
-      if (turn === undefined || r.text === undefined || recall(render(turn.reply, 'all'), render(r.text, 'all')) < VALID_RECALL) {
-        unresolvable.push(slotKey(r))
+      const turn = findTurn(r.project, r.session, r.turn)
+      if (turn === undefined) {
+        skip(r, `skipped ${r.session} #${r.turn}: turn not found in transcript`)
+        continue
       }
-    } catch {
-      unresolvable.push(slotKey(r))
+      const plainOriginal = render(turn.reply, 'all')
+      if (recall(plainOriginal, render(r.text, 'all')) < VALID_RECALL) {
+        skip(r, `skipped broken rewrite ${r.session} #${r.turn}: content recall below ${VALID_RECALL}`)
+        continue
+      }
+      list.push({ r, prompt: turn.prompt, plainOriginal })
+    } catch (error) {
+      skip(r, `skipped ${r.session} #${r.turn}: ${messageOf(error).split('\n')[0] ?? messageOf(error)}`)
     }
   }
   if (unresolvable.length > 0) {
     console.error(`--slots ${slotsFile}: ${unresolvable.length} slot(s) missing from transcripts or below recall ${VALID_RECALL}: ${unresolvable.join(', ')}`)
-    rmSync(BLANK, { recursive: true, force: true })
     process.exit(1)
   }
-}
+  return list
+})()
 
 // Open --points-out upfront before any model call so an unwritable path fails immediately, without
 // truncating when --points-in and --points-out name the same frozen points file.
 const samePointsFile = pointsOutFile !== undefined && pointsInFile !== undefined && resolve(pointsOutFile) === resolve(pointsInFile)
 if (pointsOutFile !== undefined) {
-  try {
-    if (samePointsFile) appendFileSync(pointsOutFile, '')
-    else writeFileSync(pointsOutFile, '')
-  } catch (error) {
-    rmSync(BLANK, { recursive: true, force: true })
-    throw error
+  if (samePointsFile) appendFileSync(pointsOutFile, '')
+  else writeFileSync(pointsOutFile, '')
+}
+
+function tally(verdicts: Grade[]) {
+  return {
+    points: verdicts.length,
+    yes: verdicts.filter(v => v === 'yes').length,
+    partly: verdicts.filter(v => v === 'partly').length,
+    verdicts,
   }
 }
 
-if (sample.length > 0) {
-  try {
-    await verifyJudgeControls(judgeModel, async prompt => ({ text: await ask(judgeModel, prompt) }))
-  } catch (error) {
-    rmSync(BLANK, { recursive: true, force: true })
-    console.error(`stopped: judge controls failed: ${(error as Error).message.split('\n')[0]}`)
-    process.exit(1)
-  }
-}
-
-const outputs: (string[] | undefined)[] = new Array(sample.length)
-let cursor = 0
-const flush = () => {
-  while (cursor < outputs.length && outputs[cursor] !== undefined) {
-    for (const line of outputs[cursor] ?? []) console.log(line)
-    cursor += 1
-  }
-}
-const onInterrupt = (code: number) => {
-  flush()
-  for (let j = cursor; j < outputs.length; j++) {
-    for (const line of outputs[j] ?? []) console.log(line)
-  }
-  cursor = outputs.length
-  rmSync(BLANK, { recursive: true, force: true })
-  process.exit(code)
-}
-process.once('SIGINT', () => onInterrupt(130))
-process.once('SIGTERM', () => onInterrupt(143))
-
-let next = 0
-let consecutiveFailures = 0
-let halted = false
-try {
-  await Promise.all(Array.from({ length: concurrency }, async () => {
-    while (!halted && next < sample.length) {
-      const i = next++
-      const r = sample[i]
-      if (r === undefined || r.text === undefined) {
-        outputs[i] = []
-        flush()
-        continue
-      }
-      let turn: Turn | undefined
-      try {
-        turn = readTurn(r)
-      } catch (error) {
-        outputs[i] = []
-        flush()
-        console.error(`skipped ${r.session} #${r.turn}: ${(error as Error).message.split('\n')[0]}`)
-        continue
-      }
-      if (turn === undefined) {
-        outputs[i] = []
-        flush()
-        console.error(`skipped ${r.session} #${r.turn}: turn not found in transcript`)
-        continue
-      }
-      const plainOriginal = render(turn.reply, 'all')
-      if (recall(plainOriginal, render(r.text, 'all')) < VALID_RECALL) {
-        outputs[i] = []
-        flush()
-        console.error(`skipped broken rewrite ${r.session} #${r.turn}: content recall below ${VALID_RECALL}`)
-        continue
-      }
-      try {
-        const key = slotKey(r)
-        const withQuestion = turn.prompt.trim() === '' ? plainOriginal : `<question>\n${turn.prompt}\n</question>\n\n${plainOriginal}`
-        const hadSavedPoints = savedPoints.has(key)
-        const points = savedPoints.get(key) ?? readPoints(await ask(judgeModel, POINTS(withQuestion)))
-        if (pointsOutFile !== undefined && (!samePointsFile || !hadSavedPoints)) {
-          appendFileSync(pointsOutFile, `${JSON.stringify({ key, points })}\n`)
-        }
-        const [skimNotes, originalNotes] = await Promise.all([
-          ask(readerModel, READ(render(r.text, new Set()))),
-          ask(readerModel, READ(plainOriginal)),
-        ])
-        // Checked independently without seeing the original reply or the other reader's notes, preventing contrast and rubric-anchoring bias.
-        const [skimVerdicts, originalVerdicts] = await Promise.all([
-          ask(judgeModel, CHECK(points, skimNotes)).then(ans => readChecks(ans, points.length)),
-          ask(judgeModel, CHECK(points, originalNotes)).then(ans => readChecks(ans, points.length)),
-        ])
-        const row = { project: r.project, session: r.session, turn: r.turn, rewrite: sha256(r.text) }
-        outputs[i] = [
-          JSON.stringify({ ...row, version: 'skim', ...tally(skimVerdicts) }),
-          JSON.stringify({ ...row, version: 'original', ...tally(originalVerdicts) }),
-        ]
-        if (!halted) consecutiveFailures = 0
-      } catch (error) {
-        outputs[i] = []
-        consecutiveFailures += 1
-        if (consecutiveFailures >= MAX_FAILURES) halted = true
-        console.error(`skipped ${r.session} #${r.turn}: ${(error as Error).message.split('\n')[0]}`)
-      }
-      flush()
+await withTempDir('cc-stretch-coverage-', async blankDir => {
+  const ask = async (model: string, prompt: string) => (await askClaude(model, prompt, { cwd: blankDir })).text
+  if (resolved.length > 0) {
+    try {
+      await verifyJudgeControls(judgeModel, prompt => askClaude(judgeModel, prompt, { cwd: blankDir }))
+    } catch (error) {
+      console.error(`stopped: judge controls failed: ${messageOf(error).split('\n')[0] ?? messageOf(error)}`)
+      process.exit(1)
     }
-  }))
-  if (halted) {
-    console.error(`stopped: ${MAX_FAILURES} calls failed in a row`)
-    process.exitCode = 1
   }
-} finally {
-  rmSync(BLANK, { recursive: true, force: true })
-}
-flush()
+
+  await runStreamingSlots(
+    resolved,
+    concurrency,
+    {
+      requireAll: slotsFile !== undefined,
+      onError: ({ r }, why) => console.error(`skipped ${r.session} #${r.turn}: ${why}`),
+    },
+    async ({ r, prompt, plainOriginal }) => {
+      const key = slotKey(r)
+      const hadSavedPoints = savedPoints.has(key)
+      const pointsPromise = (async () => {
+        const pts = savedPoints.get(key) ?? readPoints(await ask(judgeModel, POINTS(plainOriginal, prompt)))
+        if (pointsOutFile !== undefined && (!samePointsFile || !hadSavedPoints)) {
+          appendFileSync(pointsOutFile, `${JSON.stringify({ key, points: pts })}\n`)
+        }
+        return pts
+      })()
+      const [points, skimNotes, originalNotes] = await Promise.all([
+        pointsPromise,
+        ask(readerModel, READ(render(r.text, new Set()))),
+        ask(readerModel, READ(plainOriginal)),
+      ])
+      // Checked independently without seeing the original reply or the other reader's notes, preventing contrast and rubric-anchoring bias.
+      const [skimVerdicts, originalVerdicts] = await Promise.all([
+        ask(judgeModel, CHECK(points, skimNotes)).then(ans => readChecks(ans, points.length)),
+        ask(judgeModel, CHECK(points, originalNotes)).then(ans => readChecks(ans, points.length)),
+      ])
+      const row = { project: r.project, session: r.session, turn: r.turn, rewrite: hash('sha256', r.text) }
+      return [
+        JSON.stringify({ ...row, version: 'skim', ...tally(skimVerdicts) }),
+        JSON.stringify({ ...row, version: 'original', ...tally(originalVerdicts) }),
+      ]
+    },
+  )
+})

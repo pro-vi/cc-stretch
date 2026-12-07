@@ -22,33 +22,33 @@
 //                                    records a person's verdict on one layout rule for one answer
 // An arm is a guide variant named in guides.ts. A run's first start freezes its inputs in
 // <dir>/manifest.json; a later start with the same inputs resumes where it stopped, and one with any
-// other input, or after what Claude is asked changed (grading.ts and the skim it draws), is refused
-// before a single call. One run at a time per folder, which a lock enforces. Runs under bun, as the
+// other input, or after what Claude is asked changed (grading.ts, messages.ts and the skim/note code
+// they draw from), is refused before a single call. One run at a time per folder, which a lock enforces. Runs under bun, as the
 // plugin's hooks import each other without file extensions. Raw text stays in bench/out/, which git
 // ignores.
-import { execFile, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { hash } from 'node:crypto'
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { growthOf } from '../hooks/grow.ts'
 import { drawnAs, isOpenable, parse, stretches } from '../hooks/parse.ts'
 import { CLOSING, closingOf } from './closing.ts'
-import { ANSWER, CHECK, claimsOf, claudeArgs, gradesOf, KEY, LABELS, pointsOf, POINTS, READ, readChecks, readKey, readLabels, readPoints, resultOf, REWRITE, verifyJudgeControls } from './grading.ts'
+import { ANSWER, CHECK, claimsOf, gradeCredit, gradesOf, KEY, LABELS, labelsOf, pointsOf, POINTS, READ, readChecks, readKey, readLabels, readPoints, REWRITE, verifyJudgeControls } from './grading.ts'
 import type { Claim, Grade, Label } from './grading.ts'
-import { MESSAGES, promptForComparison } from './messages.ts'
+import { messagesOf, promptForComparison } from './messages.ts'
 import type { WireMessage } from './messages.ts'
 import { VARIANTS } from './guides.ts'
 import { lock } from './lock.ts'
 import { differences, messageOf, readManifest, rowsOf } from './manifest.ts'
 import type { Manifest } from './manifest.ts'
-import { draw, isRefusal, marked, MIN_WORDS, recall, render, VALID_RECALL, words } from './measure.ts'
+import { draw, marked, recall, render, SHORT_WORDS, VALID_RECALL, words } from './measure.ts'
 import { adjudicate, hiddenIn, isRuleId, verdictsOf } from './rules.ts'
 import type { Hidden, Override, RuleId } from './rules.ts'
+import { askClaude, createTempDir, MAX_CONSECUTIVE_FAILURES, removeTempDir } from './runner.ts'
 import { readTask, stringsOf, TASKS } from './tasks.ts'
 import type { Task } from './tasks.ts'
-import { turnsOf } from './transcripts.ts'
+import { sampleSeeded, slotKey, turnsOf } from './transcripts.ts'
 import { comparisonHtml } from './comparison.ts'
 import type { ComparisonAnswer } from './comparison.ts'
 
@@ -58,8 +58,6 @@ const REPO = new URL('..', import.meta.url).pathname
  * prompts and call flags, and the parser and drawing the skim comes from.
  */
 const ASKING_CODE = ['bench/grading.ts', 'bench/measure.ts', 'bench/messages.ts', 'hooks/layout.ts', 'hooks/parse.ts']
-/** Calls failing in a row before the run stops: a spent usage limit or a lost login fails every call. */
-const MAX_FAILURES = 8
 
 type Reply = { id: string; project: string; session: string; turn: number; reply: string }
 type Role = 'writer' | 'judge'
@@ -240,21 +238,42 @@ function frozenRun(out: string): Manifest {
 let failures = 0
 let refusalStreak = 0
 let haltReason: string | undefined
+let controlCheck: Promise<void> | undefined
 /** The models each role has answered with in this run, so a call answered by another stops it. */
 const answeredBy: Partial<Record<Role, string>> = {}
+let blank: string | undefined
 /** An empty folder outside any repository: Claude Code puts the working folder's git status in its prompt. */
-const BLANK = mkdtempSync(join(tmpdir(), 'cc-stretch-bench-'))
+const blankDir = () => (blank ??= createTempDir('cc-stretch-bench-'))
 
 /** Notes the models in `found` as the ones `role` answers with, from rows already in the run. */
 function noteModels(role: Role, found: unknown[]) {
   for (const row of found) {
+    if (!isOk(row)) continue
+    if (role === 'judge') controlCheck ??= Promise.resolve()
     const models = stringsOf(get(row, 'models'))
-    if (isOk(row) && models !== undefined) answeredBy[role] ??= models.join(',')
+    if (models !== undefined) answeredBy[role] ??= models.join(',')
   }
 }
 
+/** Runs seven judge controls once before the first grading slot, recording a single error row and halting later slots on failure. */
+async function attemptJudge<T extends Record<string, unknown>>(
+  file: string,
+  slot: Record<string, unknown>,
+  judge: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (controlCheck !== undefined) {
+    await controlCheck.catch(() => {})
+    if (haltReason !== undefined) throw new Error(haltReason)
+  }
+  return attempt(file, slot, async () => {
+    await (controlCheck ??= ensureJudgeControls(judge))
+    return work()
+  })
+}
+
 /** One `claude -p` answer and the models that gave it. Stdin is closed at once, so Claude Code does not wait for piped input. */
-function claude(
+async function claude(
   role: Role,
   model: string,
   prompt: string,
@@ -262,58 +281,50 @@ function claude(
 ): Promise<{ text: string; models: string[] }> {
   // As of Claude Code 2.1.334, `claude -p --settings` merges `CLAUDE_CODE_EXTRA_BODY` (`{ messages }`)
   // over the single-turn prompt, letting multi-turn tasks send prior turns and `<system-reminder>` blocks.
-  const settingsDir = options.messages === undefined ? undefined : mkdtempSync(join(tmpdir(), 'cc-stretch-ab-msg-'))
+  const settingsDir = options.messages === undefined ? undefined : createTempDir('cc-stretch-ab-msg-')
   const settingsFile = settingsDir === undefined ? undefined : join(settingsDir, 'settings.json')
   if (settingsFile !== undefined) {
     writeFileSync(settingsFile, JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ messages: options.messages }) } }), { mode: 0o600 })
   }
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      'claude',
-      claudeArgs(model, prompt, { ...(options.system !== undefined && { system: options.system }), ...(options.effort !== undefined && { effort: options.effort }), ...(settingsFile !== undefined && { settings: settingsFile }) }),
-      {
-        maxBuffer: 1 << 26,
-        timeout: 900000,
-        cwd: BLANK,
-        env: settingsFile === undefined ? process.env : { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
-      },
-      (error, stdout, stderr) => {
-        if (settingsDir !== undefined) rmSync(settingsDir, { recursive: true, force: true })
-        try {
-          const answer = resultOf(stdout)
-          if (isRefusal(answer.text)) throw new Error('stopped by a safety classifier')
-          const models = answer.models.join(',')
-          if ((answeredBy[role] ??= models) !== models) {
-            haltReason ??= 'a model changed during the run'
-            throw new Error(`model changed: the ${role} answered as ${models}, not ${answeredBy[role] ?? ''}`)
-          }
-          failures = 0
-          refusalStreak = 0
-          resolve(answer)
-        } catch (parsing) {
-          failures += 1
-          const combined = `${messageOf(parsing)} ${stderr}`
-          if (/safety classifier|safeguards flagged/i.test(combined)) refusalStreak += 1
-          // The process's own words say more than "no JSON" when Claude Code refused to start or was killed.
-          const ended = error === null ? '' : typeof error.code === 'number' ? ` (exit ${error.code})` : error.signal ? ` (signal ${error.signal})` : ''
-          const why = error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-            ? 'its output passed the buffer limit'
-            : error?.killed === true && error.signal === 'SIGTERM'
-            ? 'killed after the time limit'
-            : [messageOf(parsing), /\S.*/.exec(stderr)?.[0]].filter(Boolean).join(': ') + ended
-          reject(new Error(why))
-        }
-      },
-    )
-    child.stdin?.end()
-  })
+  try {
+    const answer = await askClaude(model, prompt, {
+      cwd: blankDir(),
+      includeExitInError: true,
+      ...(options.system !== undefined && { system: options.system }),
+      ...(options.effort !== undefined && { effort: options.effort }),
+      ...(settingsFile !== undefined && {
+        settings: settingsFile,
+        env: { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+      }),
+    })
+    const models = answer.models.join(',')
+    if ((answeredBy[role] ??= models) !== models) {
+      haltReason ??= 'a model changed during the run'
+      failures += 1
+      throw new Error(`model changed: the ${role} answered as ${models}, not ${answeredBy[role] ?? ''}`)
+    }
+    failures = 0
+    refusalStreak = 0
+    return { text: answer.text, models: answer.models }
+  } catch (error) {
+    const msg = messageOf(error)
+    if (!msg.startsWith('model changed:')) {
+      failures += 1
+      const stderr = typeof error === 'object' && error !== null && 'stderr' in error ? String(Reflect.get(error, 'stderr') ?? '') : ''
+      if (/safety classifier|safeguards flagged/i.test(`${msg} ${stderr}`)) refusalStreak += 1
+    }
+    throw error
+  } finally {
+    if (settingsDir !== undefined) removeTempDir(settingsDir)
+  }
 }
 
 // ---- Measures ----------------------------------------------------------------------------------
 
 /** What the reader faces in one rewrite, from its text alone. */
 function shape(original: string, text: string) {
-  const links = stretches(parse(text)).filter(s => drawnAs(s) === 'link')
+  const parts = parse(text)
+  const links = stretches(parts).filter(s => drawnAs(s) === 'link')
   const sides = { before: 0, between: 0, after: 0 }
   let rightOnly = 0
   let colon = 0
@@ -326,11 +337,13 @@ function shape(original: string, text: string) {
     const short = s.short.trim().replace(/[.:]+$/, '').toLowerCase()
     if (short !== '' && draw(s.long ?? [], 'all').trim().toLowerCase().startsWith(`${short}:`)) colon += 1
   }
+  const plainOriginal = original === '' ? '' : render(original, 'all')
+  const fullText = draw(parts, 'all')
   return {
-    original: words(render(original, 'all')),
-    skim: words(render(text, new Set())),
-    full: words(render(text, 'all')),
-    recall: recall(render(original, 'all'), render(text, 'all')),
+    original: plainOriginal === '' ? 0 : words(plainOriginal),
+    skim: words(draw(parts, new Set())),
+    full: words(fullText),
+    recall: plainOriginal === '' ? 1 : recall(plainOriginal, fullText),
     links: links.length,
     rightOnly,
     colon,
@@ -346,7 +359,6 @@ async function labelsIn(judge: string, text: string): Promise<{ labels: number; 
   return { labels: verdicts.filter(v => v === 'label').length, linksInView: longs.length, labelVerdicts: verdicts }
 }
 
-const score = (v: Grade) => (v === 'yes' ? 1 : v === 'partly' ? 0.5 : 0)
 /** The mean, or NaN for no values, which a report prints as n/a rather than as a zero nobody measured. */
 const mean = (xs: number[]) => (xs.length === 0 ? NaN : xs.reduce((a, b) => a + b, 0) / xs.length)
 /** `x` with `digits` decimals, as a percentage when asked, or n/a when nothing was measured. */
@@ -362,17 +374,15 @@ function corpus() {
   if (positionals.length === 0) fail('corpus wants the project folders to sample, as ~/.claude/projects/<dir>')
   const sample: Reply[] = []
   for (const dir of positionals) {
-    const project = dir.split('/').filter(Boolean).pop() ?? dir
-    const turns = readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort()
-      .flatMap(f => turnsOf(`${dir}/${f}`)).filter(t => words(t.reply) >= MIN_WORDS && !stretches(parse(t.reply)).some(isOpenable))
-    let state = 7
-    const random = () => ((state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32)
-    for (let i = turns.length - 1; i > 0; i--) {
-      const j = Math.floor(random() * (i + 1))
-      const a = turns[i], b = turns[j]
-      if (a !== undefined && b !== undefined) [turns[i], turns[j]] = [b, a]
+    const project = basename(dir) || dir
+    const turns = readdirSync(dir)
+      .filter(f => f.endsWith('.jsonl'))
+      .sort()
+      .flatMap(f => turnsOf(`${dir}/${f}`))
+      .filter(t => words(t.reply) >= SHORT_WORDS && (!t.reply.includes('{{') || !stretches(parse(t.reply)).some(isOpenable)))
+    for (const t of sampleSeeded(turns, 7, perProject)) {
+      sample.push({ id: slotKey({ project, session: t.session, turn: t.index }), project, session: t.session, turn: t.index, reply: t.reply })
     }
-    for (const t of turns.slice(0, perProject)) sample.push({ id: `${project}#${t.session}#${t.index}`, project, session: t.session, turn: t.index, reply: t.reply })
   }
   if (sample.length === 0) fail('those folders hold no reply long enough to sample; the corpus is left as it was')
   mkdirSync(dirname(corpusFile), { recursive: true })
@@ -400,11 +410,7 @@ function corpusReplies(): Reply[] {
   })
 }
 
-/**
- * Runs `jobs` a few at a time, stopping once MAX_FAILURES calls in a row have failed or a model
- * changed. Sets exit 1 unless every job finished, so an incomplete run is never mistaken for a
- * finished one, and says whether it stopped.
- */
+/** Warns on stderr when unsettled safety-refused slots from an earlier run are about to be retried. */
 function warnRetriedRefusals(
   batches: readonly { priorRows: unknown[]; settledKeys: { has(key: string): boolean }; key?: (row: unknown) => string }[],
 ): void {
@@ -422,6 +428,11 @@ function warnRetriedRefusals(
   }
 }
 
+/**
+ * Runs `jobs` a few at a time, stopping once MAX_CONSECUTIVE_FAILURES calls in a row have failed or
+ * `haltReason` is set (a model change or failed judge controls). Sets exit 1 unless every job
+ * finished, so an incomplete run is never mistaken for a finished one, and says whether it stopped.
+ */
 async function runJobs(jobs: (() => Promise<void>)[], concurrency: number): Promise<boolean> {
   const queue = jobs.values()
   let isStopped = haltReason !== undefined
@@ -436,12 +447,12 @@ async function runJobs(jobs: (() => Promise<void>)[], concurrency: number): Prom
       } catch (error) {
         failed += 1
         console.error(`${new Date().toISOString()} ${messageOf(error)}`)
-        if ((failures >= MAX_FAILURES || haltReason !== undefined) && !isStopped) {
+        if ((failures >= MAX_CONSECUTIVE_FAILURES || haltReason !== undefined) && !isStopped) {
           isStopped = true
           const refusalNote = refusalStreak > 0
             ? ` (${refusalStreak} flagged by safety safeguards; inspect before resuming on the same account, as a resume sends refused prompts again)`
             : ''
-          console.error(haltReason !== undefined ? `stopped: ${haltReason}` : `stopped: ${MAX_FAILURES} calls failed in a row${refusalNote}`)
+          console.error(haltReason !== undefined ? `stopped: ${haltReason}` : `stopped: ${MAX_CONSECUTIVE_FAILURES} calls failed in a row${refusalNote}`)
         }
       }
     }
@@ -485,14 +496,13 @@ async function runAll() {
         ]
       : []),
   ])
-  let controlCheck: Promise<void> | undefined = judged.size > 0 ? Promise.resolve() : undefined
   noteModels('writer', rewriteRows)
   noteModels('judge', [...pointRows, ...judgedRows])
 
   // Each reply's must-know points come from its original, once, so every arm is checked against the
   // same list. They are all in place before any rewrite; a reply still without them waits for a resume.
   const isStopped = isGrading && await runJobs(replies.filter(r => !points.has(r.id)).map(r => async () => {
-    const found = await attempt(pointsFile, { id: r.id }, async () => {
+    const found = await attemptJudge(pointsFile, { id: r.id }, judge, async () => {
       const answer = await claude('judge', judge, POINTS(r.reply))
       return { models: answer.models, points: readPoints(answer.text) }
     })
@@ -514,8 +524,7 @@ async function runAll() {
             claude('writer', writer, REWRITE(r.reply), { system: arm.guide, ...(effort !== undefined && { effort }) }))).text
           if (!isGrading || list === undefined) return
           if (shape(r.reply, text).recall < VALID_RECALL) return
-          await attempt(judgedFile, slot, async () => {
-            await (controlCheck ??= ensureJudgeControls(judge))
+          await attemptJudge(judgedFile, slot, judge, async () => {
             const { labels, linksInView, labelVerdicts } = await labelsIn(judge, text)
             const notes = await claude('judge', judge, READ(render(text, new Set())))
             const check = await claude('judge', judge, CHECK(list, notes.text))
@@ -570,12 +579,16 @@ async function runTasks() {
     { priorRows: answerRows, settledKeys: answers },
     ...(isGrading ? [{ priorRows: gradedRows, settledKeys: graded }] : []),
   ])
-  let controlCheck: Promise<void> | undefined = graded.size > 0 ? Promise.resolve() : undefined
   noteModels('writer', answerRows)
   noteModels('judge', gradedRows)
   const grade = async (text: string, know: string[], never: string[], question?: string) => {
     const answer = await claude('judge', judge, KEY(text, know, never, question))
     return { ...readKey(answer.text, know.length, never.length), models: answer.models }
+  }
+  const taskMessages = new Map<string, WireMessage[] | undefined>()
+  const messagesFor = (t: Task) => {
+    if (!taskMessages.has(t.id)) taskMessages.set(t.id, messagesOf(t))
+    return taskMessages.get(t.id)
   }
 
   const jobs: (() => Promise<void>)[] = []
@@ -586,12 +599,12 @@ async function runTasks() {
         const slot = { arm: arm.name, repeat, id: task.id }
         if (settled.has(keyOf(slot))) continue
         jobs.push(async () => {
-          const messages = MESSAGES(task)
-          const text = answers.get(keyOf(slot)) ?? (await attempt(answersFile, { ...slot, guide: sha256(arm.guide) }, () =>
-            claude('writer', writer, ANSWER(task), { system: arm.guide, ...(effort !== undefined && { effort }), ...(messages !== undefined && { messages }) }))).text
+          const text = answers.get(keyOf(slot)) ?? (await attempt(answersFile, { ...slot, guide: sha256(arm.guide) }, () => {
+            const messages = messagesFor(task)
+            return claude('writer', writer, ANSWER(task), { system: arm.guide, ...(effort !== undefined && { effort }), ...(messages !== undefined && { messages }) })
+          })).text
           if (!isGrading) return
-          await attempt(gradedFile, slot, async () => {
-            await (controlCheck ??= ensureJudgeControls(judge))
+          await attemptJudge(gradedFile, slot, judge, async () => {
             const { labels, linksInView, labelVerdicts } = await labelsIn(judge, text)
             const question = task.kind === 'rewrite' ? undefined : task.question
             const closed = await grade(render(text, new Set()), task.key.know, task.key.never, question)
@@ -641,10 +654,6 @@ function override() {
 
 /** A grade row of a tasks run, read back as strictly as its judge answers were. */
 type Graded = { labels: number; linksInView: number; skim: { know: Grade[]; never: Claim[] }; full: { know: Grade[]; defer: Grade[]; never: Claim[] } }
-
-/** Whether a stored value is the judge's verdict on each of `count` links in view, as `readLabels` first read it. */
-const isLabels = (value: unknown, count: number): value is Label[] =>
-  Array.isArray(value) && value.length === count && value.every(v => v === 'gist' || v === 'label')
 
 /** A successful grade row read back; a malformed one is an error, never a score of nothing. */
 function gradedOf(row: unknown, task: Task): Graded {
@@ -728,11 +737,19 @@ function tasksReport() {
   // Each answer's numbers, worked out once.
   const textAt = (k: string) => texts.get(k) ?? fail(`no answer for ${k}`)
   const each = new Map(tasks.flatMap(t => slots(t).map(({ k }) => [k, { g: gradedOf(gradedBy.get(k), t), s: shape('', textAt(k)) }] as const)))
-  const cell = (arm: string, task: Task) => {
+  type Cell = {
+    skimPoints: number; fullPoints: number; skimWords: number; fullWords: number
+    linksInView: number; labels: number; rightOnly: number; links: number
+  }
+  const cells = new Map<string, Cell>()
+  const cell = (arm: string, task: Task): Cell => {
+    const cacheKey = `${arm}|${task.id}`
+    const cached = cells.get(cacheKey)
+    if (cached !== undefined) return cached
     const found = repeats.flatMap(rep => each.get(at(arm, rep, task.id)) ?? [])
-    return {
-      skimPoints: mean(found.map(r => mean(r.g.skim.know.map(score)))),
-      fullPoints: mean(found.map(r => mean([...r.g.full.know, ...r.g.full.defer].map(score)))),
+    const computed: Cell = {
+      skimPoints: mean(found.map(r => mean(r.g.skim.know.map(gradeCredit)))),
+      fullPoints: mean(found.map(r => mean([...r.g.full.know, ...r.g.full.defer].map(gradeCredit)))),
       skimWords: mean(found.map(r => r.s.skim)),
       fullWords: mean(found.map(r => r.s.full)),
       linksInView: mean(found.map(r => r.g.linksInView)),
@@ -740,6 +757,8 @@ function tasksReport() {
       rightOnly: found.reduce((a, r) => a + r.s.rightOnly, 0),
       links: found.reduce((a, r) => a + r.s.links, 0),
     }
+    cells.set(cacheKey, computed)
+    return computed
   }
   const table = (title: string, show: (c: ReturnType<typeof cell>) => string) => {
     console.log(`${title}\n\n| task | ${arms.join(' | ')} |\n|${'---|'.repeat(arms.length + 1)}`)
@@ -853,8 +872,15 @@ function report() {
     const pointCount = points.get(String(get(row, 'id')))?.length, labels = get(row, 'labels'), linksInView = get(row, 'linksInView')
     if (pointCount === undefined || typeof labels !== 'number' || typeof linksInView !== 'number') throw new Error(`the judgment of ${keyOf(row)} is malformed`)
     // A run judged before the judge's verdict on each link was kept has none; one that has them reads them strictly.
-    const labelVerdicts = get(row, 'labelVerdicts')
-    if (labelVerdicts !== undefined && !isLabels(labelVerdicts, linksInView)) throw new Error(`the judgment of ${keyOf(row)} is malformed`)
+    const rawLabels = get(row, 'labelVerdicts')
+    let labelVerdicts: Label[] | undefined
+    if (rawLabels !== undefined) {
+      try {
+        labelVerdicts = labelsOf(rawLabels, linksInView, 'labelVerdicts')
+      } catch {
+        throw new Error(`the judgment of ${keyOf(row)} is malformed`)
+      }
+    }
     return [keyOf(row), { labels, linksInView, verdicts: gradesOf(get(row, 'verdicts'), pointCount, 'verdicts'), labelVerdicts }] as const
   }))
   const pct = (x: number) => shown(x, 1, true)
@@ -870,7 +896,7 @@ function report() {
   console.log(`writer ${run.writer} (effort ${run.effort}), judge ${run.judge}, Claude Code ${run.claude}; ${counted.length} of ${replies.size} replies judged in every arm and repeat`)
   const failedCalls = rewriteRows.filter(r => get(r, 'status') === 'error').length
   const broken = [...rewrites].filter(([k, text]) => shape(replies.get(k.split('|')[2] ?? '')?.reply ?? '', text).recall < VALID_RECALL).length
-  console.log(`${rewriteRows.length} rewrite attempts: ${failedCalls} failed calls, ${broken} broken rewrites (kept under ${VALID_RECALL * 100}% of the content words)\n`)
+  console.log(`${rewriteRows.length} rewrite attempts: ${failedCalls} failed calls, ${broken} broken rewrites (recall under ${VALID_RECALL * 100}% of content words, CJK characters, and clause-bound numbers and negations)\n`)
 
   const metrics = ['skim share', 'right-only stretches', 'words added left', 'words added middle', 'colon titles', 'labels', 'labels on sections or lists', 'labels on the status block', 'top-3 points carried', 'all points carried'] as const
   /** The counted replies' measures for one arm and repeat. */
@@ -894,8 +920,8 @@ function report() {
       labels: found.reduce((a, r) => a + r.j.labels, 0) / inView,
       'labels on sections or lists': labelShare(verdictsOn(found, 'sections')),
       'labels on the status block': labelShare(verdictsOn(found, 'status block')),
-      'top-3 points carried': mean(found.map(r => mean(r.j.verdicts.slice(0, 3).map(score)))),
-      'all points carried': mean(found.map(r => mean(r.j.verdicts.map(score)))),
+      'top-3 points carried': mean(found.map(r => mean(r.j.verdicts.slice(0, 3).map(gradeCredit)))),
+      'all points carried': mean(found.map(r => mean(r.j.verdicts.map(gradeCredit)))),
     }
   }
   const measured = new Map(arms.map(arm => [arm, repeats.map(rep => perRun(arm, rep))]))
@@ -940,4 +966,8 @@ async function checkJudge() {
   console.log(`judge ${judge} passed all 7 controls (complete, missing-point, forbidden-claim, reader-check, mirrored-reader-check, gist-vs-label, mirrored-label)`)
 }
 
-await chosen.run()
+try {
+  await chosen.run()
+} finally {
+  if (blank !== undefined) removeTempDir(blank)
+}

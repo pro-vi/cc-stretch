@@ -130,3 +130,36 @@ export function requestBehind(recording: Recording, line: number): { body: Body;
   if (recording.hashOf(canonical(body)) !== request.digest) throw new Error('the rebuilt request does not match its digest')
   return { body: body as Body, digest: request.digest }
 }
+
+/**
+ * Whether any system prompt in `systems` marks an automated E2E check (`recorded product test` in
+ * `film/e2e/`) or release-film take (`recorded product demo` in `film/`), rather than a working session.
+ */
+export function isRecordedProductSession(systems: Iterable<string>): boolean {
+  for (const system of systems) {
+    if (/This session is a recorded product (?:test|demo)\b/.test(system)) return true
+  }
+  return false
+}
+
+/**
+ * Extracts assistant reply text only at specific 1-based non-empty transcript line numbers `targetLines`,
+ * skipping JSON parsing and SHA-256 hashing on all other rows (including multi-megabyte `api-request-blob` rows).
+ */
+export function assistantTextsAtLines(lines: Iterable<string>, targetLines: ReadonlySet<number>): Map<number, string> {
+  const found = new Map<number, string>()
+  if (targetLines.size === 0) return found
+  const maxLine = Math.max(...targetLines)
+  let line = 0
+  for (const raw of lines) {
+    line += 1
+    if (line > maxLine) break
+    if (raw === '' || !targetLines.has(line)) continue
+    const row: unknown = JSON.parse(raw)
+    if (field(row, 'type') !== 'assistant') continue
+    const content = blocksOf(field(field(row, 'message'), 'content'))
+    const text = (content ?? []).filter(block => block.type === 'text').map(block => block.text ?? '').join('\n')
+    if (text !== '') found.set(line, text)
+  }
+  return found
+}

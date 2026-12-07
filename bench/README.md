@@ -1,8 +1,7 @@
 # Benchmark
 
 What the claim in the main README rests on. The current numbers are in
-[`results.md`](results.md) (whose header records the exact `node bench/report.ts` flags that
-built it), every section of them — replay, coverage and native — can be recomputed from
+[`results.md`](results.md), every section of them — replay, coverage and native — can be recomputed from
 [`results.csv`](results.csv) (count-only rows per reply, no reply or point text), and the full
 audit and trade-off analysis is in [`REPORT.md`](REPORT.md).
 
@@ -17,12 +16,11 @@ Three measures, each taken with the plugin's own parser (`measure.ts`):
 **Replay** (`replay.ts`). I took real replies from four of my greenfield projects, up to 20 per
 project sampled with a fixed seed (`--slots <file>` replays the exact same turns across guides),
 and had Claude (Opus 5.5) rewrite each one under the plugin's 0.6.0 guide, keeping every fact and
-adding nothing. Each rewrite is checked to keep the original's content words, numbers and short
-negations with every stretch open. Replies under 40 words need no stretches by the guide's own rule
+adding nothing. Replies under 40 words need no stretches by the guide's own rule
 and are counted as written. Across 69 replies in 18 sessions the skim was 28% of the original's
 words (95% session interval 23%–33%; 19% to 36% per project; 17% on the same 69 replies under the
 0.1.0 guide). With every stretch open, the 68 rewrites kept 99% of the original's content words,
-CJK characters, and ordered numbers and negations on average (never below 91%), and ran 3% longer:
+CJK characters, and clause-bound numbers and negations on average (never below 93%), and ran 3% longer:
 where a rewrite coins a new short-form summary
 sentence (such as a one-line gist over a closing status block) and obeys the rule that the long
 form keeps every short-form word, that summary line stays inside the long form too. (Repeating
@@ -41,9 +39,8 @@ the original reply or the other reader. Under the 0.6.0 guide across 158 points,
 
 **Native** (`native.ts`). Replies written with the plugin on, with the reading notes that say what
 was opened. Across 150 stretched replies in 41 working sessions under 0.6.0 (leaving out recorded
-product-test and release-film demo sessions), the skim was 49% of the full text (33,588 of 68,908
-words). In the 102 replies followed by a reading note, the skim was 49% (24,426 of 49,913 words),
-and after clicks the reader read 53% (26,468 words).
+product-test and release-film demo sessions), the skim was 49% of the full text. In the 102 replies
+followed by a reading note, the skim was 49%, and after clicks the reader read 53%.
 
 **Depth** (`depth.ts`). Whether Claude stops writing stretches deep in a long session. It counts
 the replies of 150 `full` words or more (with every stretch open, so raw `{{short|long}}` markup
@@ -82,11 +79,11 @@ adopted on (Adopting a guide, below).
 - The replay is a **rewrite** of replies written without the plugin, not replies Claude wrote with
   it from the start. Offline rewrites see the whole finished reply and compress to 28%; native 0.6.0
   replies written in one pass during tool work average 49% on stretched replies.
-- These are **my** replies, written under my own instructions, which ask for a status block at the
-  end of every reply. My replies run long. If yours are short, you will save less.
+- All 18 replay sessions and 41 native sessions come from **my** coding projects, written under
+  instructions that ask for a closing status block on every reply. My replies run long; if yours are
+  short, you will save less.
 - The coverage grader is a model, and model graders have their own tastes. The control row is there
   to show how strict it is.
-- All 18 replay sessions and 41 native sessions come from one person's coding projects.
 - It measures words and extracted points, not reading time or human comprehension.
 
 ## Run it on your own transcripts
@@ -95,7 +92,7 @@ adopted on (Adopting a guide, below).
 node bench/replay.ts --per-project 20 ~/.claude/projects/<project>... > bench/out/replay.jsonl
 node bench/coverage.ts --per-project 5 > bench/out/coverage.jsonl
 node bench/native.ts ~/.claude/projects/<project>/<session>.jsonl > bench/out/native.jsonl
-node bench/report.ts   # or pass --replay, --coverage and --native explicitly ("none" to omit one)
+node bench/report.ts   # or pass --replay, --coverage and --native explicitly ("none" to omit coverage or native)
 node bench/depth.ts ~/.claude/projects/*/*.jsonl
 bun bench/live.ts ~/.claude/projects/*/*.jsonl
 ```
@@ -123,16 +120,15 @@ answers two ways:
   full answer.
 
 ```
-bun bench/ab.ts check-judge --judge sonnet
 bun bench/ab.ts tasks --out bench/out/<run> --arm g0 --arm no-length-rule [--repeats 2] [--writer opus] [--judge sonnet] [--effort medium]
 bun bench/ab.ts tasks-report --out bench/out/<run>
 bun bench/ab.ts override --out bench/out/<run> --arm no-length-rule --repeat 1 --task cache-options --rule items-stay-visible --holds true --reason "<why the rule is wrong here>"
 ```
 
-`check-judge` checks the judge model against seven known controls (complete answer, missing point,
-forbidden claim, mirrored reader-notes point checks, and mirrored gist-vs-label orderings), and
-grading runs in `ab.ts`, `resend.ts`, and `coverage.ts` run the same seven controls automatically
-before writing grades. Tasks in `tasks.ts` can also carry `turns` (earlier user and assistant turns,
+Grading runs in `ab.ts`, `resend.ts`, and `coverage.ts` automatically check the judge model against
+seven known controls (complete answer, missing point, forbidden claim, mirrored reader-notes point
+checks, and mirrored gist-vs-label orderings) before writing grades; `bun bench/ab.ts check-judge --judge sonnet`
+runs those seven controls on their own. Tasks in `tasks.ts` can also carry `turns` (earlier user and assistant turns,
 with optional `opened` short forms that attach the plugin's `<system-reminder>` reading note on the
 wire via `CLAUDE_CODE_EXTRA_BODY`, checked under Claude Code 2.1.334) to test reading-note repetition
 and multi-turn session habits. `tasks-report` splits both layout rules and must-know point coverage
@@ -163,8 +159,8 @@ needs a new `--out`.
 `ab.ts` runs under `bun`, because the plugin's hooks import each other without file extensions. An arm
 is a variant named in `guides.ts`. The first run freezes its inputs in `<run>/manifest.json`. A
 second run with the same inputs picks up where the first stopped; one with any other input (a
-guide, a task, the writer or judge, the Claude Code version, or what Claude is asked: the prompts and
-call flags in `grading.ts`, and the skim they show) is refused. Failed calls are kept as failures and tried again
+guide, a task, the writer or judge, the Claude Code version, or what Claude is asked and shown:
+`grading.ts`, `measure.ts`, `messages.ts`, `hooks/layout.ts` and `hooks/parse.ts`) is refused. Failed calls are kept as failures and tried again
 on the next run. They never count as grades. A run stops once several calls in a row have failed,
 as a spent usage limit fails every one. Where they failed because the model's safety filter turned
 them down, look before resuming on the same account: with Sonnet 5.5 rewriting live replies under
@@ -197,8 +193,9 @@ gets checked against it:
 
 Some failures show only in a working session, where a session falls into a form and keeps it. One
 is `closing-gist-kept` in `docs/BACKLOG.md`: in live replies the stretch that holds the closing
-block drops the words of its short form, and neither answers to the tasks nor rewrites of live
-replies do. The request that first showed it does.
+block drops the words of its short form, and neither single-turn answers to the tasks nor rewrites
+of live replies do (multi-turn tasks with seeded histories can reproduce session habits, while
+`resend.ts` tests the exact recorded live request).
 
 `resend.ts` takes such a request from its transcript, where Claude Code records it (read here from
 transcripts of 2.1.302 to 2.1.325), rebuilds it, holds it to the digest recorded beside it, and
@@ -222,14 +219,15 @@ its session ran under, as `guides.ts` names it (`g0` for the plugin's own, which
 `shipped`); a session under a guide with no name is left out unless `--guide <name>=<file>` gives
 its text.
 
-`verify` sends one request for each model and effort unchanged to a receiver on your own machine,
-with made-up credentials, and compares what arrives with what was meant, field for field. `run`
-refuses a case until that has held for its model and effort under the Claude Code you have
-installed. It sends a case under one arm, then its repeats, before the next. It keeps each reply
-with the guide text and Claude Code version it was sent under, picks up where an earlier run
-stopped, and refuses a folder that holds a reply sent under another. One run uses a folder at a
-time. `report` counts, per guide, what became of the closing block and each rate `live.ts` counts
-without a judge.
+`verify` sends one request for each model, effort, and `--no-tools` mode unchanged to a receiver on
+your own machine, with made-up credentials, and compares what arrives with what was meant, field
+for field. `run` refuses a case until that has held for its model, effort, and `--no-tools` mode
+under the Claude Code you have installed. It sends a case under one arm, then its repeats, before
+the next. It keeps each reply with the guide text, `--no-tools` mode, and Claude Code version it
+was sent under, picks up where an earlier run stopped, and refuses a folder that mixes any of
+them. One run uses a folder at a time. `report` counts, per guide, what became of the closing
+block, each rate `live.ts` counts without a judge, and—once `grade` has run—judged labels and
+blind-reader must-know point coverage.
 
 Read it with these in mind:
 
@@ -240,10 +238,11 @@ Read it with these in mind:
 - Without `--no-tools`, a reply that asks for a tool ends the request there and is not read; under a
   changed guide that happened roughly twice as often as under the session's own (`docs/BACKLOG.md`,
   `closing-gist-kept`). Passing `--no-tools` (after `verify --no-tools`) sets
-  `tool_choice: {"type":"none"}` while keeping the recorded `tools` definitions intact, stopping
-  `tool_use` exits; at `xhigh` effort a turn can still exit `0` with thinking tokens and empty text
-  (counted separately as `replied with no text` and preserved across resumes rather than
-  overwritten). `grade` checks the judge on six controls first, then scores every text reply for
+  `tool_choice: {"type":"none"}` via `CLAUDE_CODE_EXTRA_BODY` while keeping the recorded `tools`
+  definitions intact, stopping `tool_use` exits (checked under Claude Code 2.1.334); with Opus 5.5
+  at `xhigh` effort under Claude Code 2.1.334, a turn can still exit `0` with thinking tokens and
+  empty text (counted separately as `replied with no text` and preserved across resumes rather than
+  overwritten). `grade` checks the judge on seven controls first, then scores every text reply for
   judged labels and blind-reader `must-know` skim coverage against points extracted from the
   recorded reply.
 - It measures one request with everything earlier in the session kept as it was, not what a guide
@@ -252,8 +251,8 @@ Read it with these in mind:
   `bench/out/`, which git ignores. A request itself is written only for the call, in a temporary
   folder only you can read, and removed after.
 
-Use it after the tasks and before a trial: it can show that a change reaches a failure the tasks
-cannot produce.
+Use it after the tasks and before a trial: it can show that a change reaches a live failure that
+single-turn tasks cannot produce.
 
 ## Adopting a guide
 
@@ -267,7 +266,8 @@ guide replaces the plugin's when it does better there. Three steps:
    a guide breaks something, not that it is better.
 2. **A trial in live sessions.** Before it starts, write down the one rate the candidate is meant
    to lower, from those `live.ts` prints, the judge where that rate is the label rate, and how many
-   sessions each guide gets. Then set the
+   sessions each guide gets (at least 60 sessions per guide when zero-failure or equal-rate
+   guardrails must clear `+5` points). Then set the
    plugin's `trialGuide` setting, in `/plugin`'s Configure options (as of Claude Code 2.1.302), to
    the absolute path of a file that holds the candidate's text; a tasks run writes each guide it
    ran to `<run>/guide-<arm>.txt`. From then on half of the sessions, picked by their id, carry the
@@ -284,8 +284,9 @@ guide replaces the plugin's when it does better there. Three steps:
    on neither side. `--until` leaves out sessions and later replies written after that day (UTC), so
    sessions that continue after a trial closes do not shift its count. With `--sessions` the command
    prints only how many sessions each guide has and each rate can be taken over, which tells when
-   the trial has them. Where the rate written down is a layout rule rather than `label`, omit
-   `--labels` and `--judge`. A variant from `guides.ts` is named without `--guide`. The output calls the plugin's own guide
+   the trial has them. `--target <rate>` names `label` or any failure row's name; pass `--labels`
+   and `--judge` whenever labels are targeted or kept as a guardrail, or omit both to compare
+   structural rules alone. A variant from `guides.ts` is named without `--guide`. The output calls the plugin's own guide
    `shipped`, and a guide it has no name for `unnamed`. Each other guide's difference is taken from
    `shipped`, or from the guide `--against` names. Each model is counted on its own.
 
@@ -293,20 +294,20 @@ guide replaces the plugin's when it does better there. Three steps:
    transcripts are. `--write-counts <file>` writes what was counted of each reply: its model,
    guide, session id and counts, never its text. `--counts <file>` on the other machine adds them
    to its own count, so the interval is taken over both machines' sessions. A file written by
-   another version of the bench is refused, and `--since` leaves out its older sessions too. Its
+   another version of the bench is refused, and `--since` / `--until` filter its sessions and replies too. Its
    replies keep the guide names and the verdicts they were counted with, so give both machines the
    same `--guide` names and the same judge.
 
 The candidate is adopted when, on a model with at least `--min-sessions` sessions per guide
 (default 30) and saved label verdicts for every eligible link when `--labels` is used, the whole
 95% interval of the target rate's difference lies below zero (`high < 0`), and every other powered
-rate's upper 95% bound lies at or below `+<margin>` points (`high <= margin`, default `+5` points —
-testing non-inferiority rather than waiting for `low > 0` proved harm, and flooring each guardrail's
-upper bound by `min(1, candRate + (1 - 0.05^(1/S))) - baseRate` across `S` candidate sessions so
-correlated replies inside a session are never treated as independent trials, zero-failure and
-equal-rate samples require at least 59 candidate sessions to rule out `+5` points, and non-positive
-differences above `+5` points are reported as thin/underpowered samples rather than broken guards). Rare rates below `--min-sessions` fail if their observed
-difference exceeds `+<margin>` points and are otherwise named explicitly on the verdict line.
+rate's upper 95% bound lies at or below `+<margin>` points (`high <= margin`, default `+5` points).
+Each guardrail's upper bound is floored by the session-level Clopper-Pearson step
+`min(1, candRate + (1 - 0.05^(1/S))) - baseRate` across `S` candidate sessions so replies within a
+session stay clustered (requiring at least 59 candidate sessions for zero-failure or equal-rate
+arms to clear `+5` points, and reporting non-positive differences above `+<margin>` points as
+underpowered rather than broken). Rare rates below `--min-sessions` fail if their observed
+difference exceeds `+<margin>` points and are otherwise named as unchecked on the verdict line.
 Otherwise the plugin's guide stays. Either way, clear the setting.
 
 Read the count once, at the number of sessions fixed in step 2: an interval read again and again

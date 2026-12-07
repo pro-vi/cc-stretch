@@ -54,9 +54,10 @@ playwright), `docs/` 1.8 MB, then `bench/`, `film/` and `tests/`. The plugin its
 `types/`, `.claude-plugin/`) is about 110 KB.
 
 Move the plugin's manifest, `hooks/` and `types/` into a folder of their own and point the
-marketplace at it. Tests, bench and film import `../hooks`, and `bench/ab.ts` hashes
-`hooks/parse.ts` by path into each run's manifest (`ASKING_CODE`), so make the move when no bench
-run needs to resume.
+marketplace at it. Tests, bench and film import `../hooks`, `bench/ab.ts` hashes `hooks/layout.ts`
+and `hooks/parse.ts` by path into each run's manifest (`ASKING_CODE`), and `bench/live.ts` hashes
+`hooks/grow.ts`, `hooks/guide.ts`, `hooks/layout.ts` and `hooks/parse.ts` into `--write-counts`
+files (`COUNTING_CODE`), so make the move when no bench run or cross-machine counts file needs to resume.
 
 ## renderers-use-drawn-as
 
@@ -81,25 +82,19 @@ item's words. A run frozen on the old task then refuses to resume.
 A grade counts today when the judge's answer parses, so a judge that says yes to everything, or
 reads "never" backwards, passes every check. Add control answers with a known grade to each run
 (one that leaves out a must-know point, one that makes a forbidden claim), and refuse a run's
-grades when the judge gets a control wrong.
+grades when the judge gets a control wrong. Landed: `verifyJudgeControls` in `bench/grading.ts` runs
+seven controls (`KEY`, mirrored `CHECK`, and mirrored `LABELS`) across `ab.ts`, `resend.ts grade`,
+and `coverage.ts`, and `verifyLabelControls` runs the two mirrored `LABELS` controls in `live.ts`.
 
 ## bench-one-copy
 
-- `recall` and the rewrite prompt are in both `bench/ab.ts` and `bench/replay.ts`.
-- The code that turns verdicts into scores is in both `bench/report.ts` and `bench/coverage.ts`.
-- `bench/replay.ts` spells out the `claude -p` flags that `claudeArgs` in `bench/grading.ts` builds.
-- The 150-word line is `LONG_WORDS` in `bench/depth.ts` and in `bench/counts.ts`; the 40-word line is
-  `MIN_WORDS` in `bench/ab.ts` and `bench/replay.ts` and `SHORT_WORDS` in `bench/counts.ts`. The one
-  file all of them load is `bench/measure.ts`, which a run's manifest hashes.
-- `bench/ab.ts` and `bench/live.ts` each start `claude -p` and read its answer, run several calls
-  at a time, stop after `MAX_FAILURES` failed in a row, mend a last line a write cut short, and
-  check a saved label verdict. `ab.ts` runs when loaded, so `live.ts` cannot import its copies,
-  and a run's manifest hashes `bench/grading.ts`, so moving them there refuses runs already begun.
-- `bench/resend.ts` starts `claude -p` with its own flag list, reads `--guide <name>=<file>` as
-  `bench/live.ts` does, and has the `sha256` line `bench/ab.ts` has.
-
-`replay.ts`, `report.ts` and `coverage.ts` feed the README's numbers, so change them when those
-numbers are rerun, and the numbers change once.
+- `recall` and `SHORT_WORDS` are now shared in `bench/measure.ts`; `REWRITE`, `POINTS`, `gradeCredit`,
+  `claudeArgs`, and `labelsOf` are shared in `bench/grading.ts`; `askClaude`, `MAX_CONSECUTIVE_FAILURES`,
+  temp-folder lifecycle, and ordered slot streaming live in `bench/runner.ts`; and `slotKey`,
+  `projectsRoots`, `turnLookup`, and `sampleSeeded` live in `bench/transcripts.ts`.
+- Remaining separate copies: `LONG_WORDS` (`150`) in `bench/counts.ts` and `bench/depth.ts`,
+  `--guide <name>=<file>` flag parsing in `bench/live.ts` and `bench/resend.ts`, and `resend.ts`'s
+  `stream-json` `--settings` request sender.
 
 ## refusal-stop-says-so
 
@@ -266,7 +261,9 @@ and after it opens; making neighbours on screen differ is weighed against that.
 - Fix shape: in `claude()` in `bench/ab.ts`, which is not part of a run's hashed asking code, throw
   when the result's events show a refusal stop, or, if they show none, when an `ok` text holds that
   sentence; add a refusing case to `bench/stub/claude` and `bench/stub/check.ts`. Then delete the
-  refusal rows and resume, asking first in a folder another session is running.
+  refusal rows and resume, asking first in a folder another session is running. Landed: `isRefusal`
+  in `bench/measure.ts`, `askClaude` in `bench/runner.ts`, and `outcomeOf` in `bench/resend.ts`
+  reject safety-classifier refusals across every runner.
 
 ## lead-in-bold-sentence
 
@@ -357,12 +354,16 @@ the note's text, never Claude's reply to it. Fix shape: a task with an earlier t
 was opened, and a follow-up that needs a closed detail, with the note built by `hooks/register.tsx`'s
 code rather than retyped; arms `g0` and `g0` without that paragraph. It touches the hashed
 `bench/grading.ts`, so older run folders refuse to resume. About 36 writer and 108 judge calls.
+Landed: `bench/messages.ts` builds wire-accurate multi-turn histories with the `prompt.submit hook additional context: `
+preamble, and `bench/tasks.ts` holds three reading-note tasks (`note-unopened-lock`, `note-partial-open`,
+and held-out `note-unopened-env`).
 
 ## fresh-held-out
 
 The first four `heldOut` tasks in `bench/tasks.ts` were read while `shortened-growth`,
 `shortened-growth-words` and `shortened-growth-last-words` were shaped, as the criterion written for
-each of those runs says, and the report splits only the layout-rule table by `heldOut`. The four
+each of those runs says (`tasks-report` now splits both the layout-rule table and the `skim`/`full`
+point-coverage summary by `heldOut`). The four
 held-out series tasks were written after `series-copy`, and before it answered any of them. Fix
 shape for a later variant: write four to six tasks before looking at any candidate's answers, keep
 them in a `--tasks` file run in their own folder once, as the guard before a live trial

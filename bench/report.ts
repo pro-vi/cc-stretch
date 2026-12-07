@@ -3,22 +3,127 @@
 // recall from local transcripts when present (warning and labeling honestly when a replay file holds
 // unrefreshed counts and its source transcripts are absent), plus session-clustered 95% intervals.
 //   node bench/report.ts [--replay <file> --coverage <file|none> --native <file|none>] [--projects-root <dir>] [--out-md <file>] [--out-csv <file>]
-import { createHash } from 'node:crypto'
+import { hash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { measure, recall, render, words } from './measure.ts'
-import { turnsOf } from './transcripts.ts'
-import type { Turn } from './transcripts.ts'
+import { parse } from '../hooks/parse.ts'
+import { gradeCredit, gradesOf } from './grading.ts'
+import type { Grade } from './grading.ts'
+import { draw, recall, render, seeded, SHORT_WORDS, words } from './measure.ts'
+import { projectsRoots, slotKey, turnLookup } from './transcripts.ts'
 
-type Row = { source: 'native' | 'replay'; project?: string; session?: string; turn?: number; original?: number; skim: number; full: number; read?: number; rewritten?: boolean; recall?: number; counter?: string; text?: string }
-type Graded = { project: string; session?: string; turn?: number; rewrite?: string; version: 'skim' | 'original'; points: number; yes: number; partly: number; verdicts?: string[] }
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
+type Row = {
+  source: 'native' | 'replay'
+  project?: string
+  session?: string
+  turn?: number
+  original?: number
+  skim: number
+  full: number
+  read?: number
+  rewritten?: boolean
+  recall?: number
+  measureSha256?: string
+  text?: string
+}
+type Graded = {
+  project: string
+  session?: string
+  turn?: number
+  rewrite?: string
+  version: 'skim' | 'original'
+  points: number
+  yes: number
+  partly: number
+  verdicts?: Grade[]
+}
 
 function fail(message: string): never {
   console.error(message)
   process.exit(1)
+}
+
+const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+
+function readJsonl<T>(file: string, parseRow: (raw: Record<string, unknown>, where: string) => T): T[] {
+  if (file === 'none' || !existsSync(file)) return []
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line, i) => {
+      const where = `${file} line ${i + 1}`
+      let raw: unknown
+      try {
+        raw = JSON.parse(line)
+      } catch {
+        return fail(`${where} is not valid JSON`)
+      }
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return fail(`${where} is not an object`)
+      return parseRow(raw as Record<string, unknown>, where)
+    })
+}
+
+function readRow(raw: Record<string, unknown>, where: string): Row {
+  const { source, skim, full, project, session, turn, original, read, rewritten, recall: rec, measureSha256, text } = raw
+  if ((source !== 'native' && source !== 'replay') || !isNonNegInt(skim) || !isNonNegInt(full)) {
+    return fail(`${where} wants source ('native'|'replay') and non-negative integer skim and full`)
+  }
+  if ((project !== undefined && typeof project !== 'string') || (session !== undefined && typeof session !== 'string')) {
+    return fail(`${where} has non-string project or session`)
+  }
+  if ((turn !== undefined && !isNonNegInt(turn)) || (original !== undefined && !isNonNegInt(original)) || (read !== undefined && !isNonNegInt(read))) {
+    return fail(`${where} has invalid integer turn, original, or read`)
+  }
+  if ((rewritten !== undefined && typeof rewritten !== 'boolean') || (rec !== undefined && (typeof rec !== 'number' || !Number.isFinite(rec)))) {
+    return fail(`${where} has invalid rewritten or recall`)
+  }
+  if ((measureSha256 !== undefined && typeof measureSha256 !== 'string') || (text !== undefined && typeof text !== 'string')) {
+    return fail(`${where} has non-string measureSha256 or text`)
+  }
+  return {
+    source,
+    skim,
+    full,
+    ...(project !== undefined && { project }),
+    ...(session !== undefined && { session }),
+    ...(turn !== undefined && { turn }),
+    ...(original !== undefined && { original }),
+    ...(read !== undefined && { read }),
+    ...(rewritten !== undefined && { rewritten }),
+    ...(rec !== undefined && { recall: rec }),
+    ...(measureSha256 !== undefined && { measureSha256 }),
+    ...(text !== undefined && { text }),
+  }
+}
+
+function readGraded(raw: Record<string, unknown>, where: string): Graded {
+  const { project, session, turn, rewrite, version, points, yes, partly, verdicts: rawVerdicts } = raw
+  if (typeof project !== 'string' || (version !== 'skim' && version !== 'original') || !isNonNegInt(points) || !isNonNegInt(yes) || !isNonNegInt(partly)) {
+    return fail(`${where} is malformed coverage output`)
+  }
+  if ((session !== undefined && typeof session !== 'string') || (turn !== undefined && !isNonNegInt(turn)) || (rewrite !== undefined && typeof rewrite !== 'string')) {
+    return fail(`${where} has invalid session, turn, or rewrite field`)
+  }
+  let verdicts: Grade[] | undefined
+  if (rawVerdicts !== undefined) {
+    try {
+      verdicts = gradesOf(rawVerdicts, points, 'verdicts')
+    } catch {
+      return fail(`${where} has malformed verdicts`)
+    }
+  }
+  return {
+    project,
+    version,
+    points,
+    yes,
+    partly,
+    ...(session !== undefined && { session }),
+    ...(turn !== undefined && { turn }),
+    ...(rewrite !== undefined && { rewrite }),
+    ...(verdicts !== undefined && { verdicts }),
+  }
 }
 
 const { values } = parseArgs({
@@ -33,6 +138,7 @@ const { values } = parseArgs({
 })
 const REPO = new URL('..', import.meta.url).pathname
 const OUT = new URL('./out/', import.meta.url).pathname
+const MEASURE_SHA256 = hash('sha256', readFileSync(new URL('./measure.ts', import.meta.url)))
 const anyExplicit = values.replay !== undefined || values.coverage !== undefined || values.native !== undefined
 if (anyExplicit && (values.replay === undefined || values.coverage === undefined || values.native === undefined)) {
   fail('When overriding inputs, pass all three of --replay, --coverage, and --native (use "none" to omit --coverage or --native) so runs from different eras are never mixed.')
@@ -52,59 +158,43 @@ if (values.native !== undefined && values.native !== 'none' && !existsSync(nativ
   fail(`Native input not found: ${nativeFile}`)
 }
 
-const readRows = (file: string): Row[] =>
-  file !== 'none' && existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Row) : []
-
-const profileRoots = [
-  ...(values['projects-root'] !== undefined ? [values['projects-root']] : []),
-  ...['.claude', '.claude2', '.claude3', '.claude4', '.claude-pro', '.claude-zai'].map(d => join(homedir(), d, 'projects')),
-]
-const transcriptCache = new Map<string, Turn[] | null>()
-function findOriginalTurn(project?: string, session?: string, turnIndex?: number): Turn | undefined {
-  if (project === undefined || session === undefined || turnIndex === undefined) return undefined
-  const key = `${project}#${session}`
-  if (!transcriptCache.has(key)) {
-    let loaded: Turn[] | null = null
-    for (const root of profileRoots) {
-      const candidate = join(root, project, `${session}.jsonl`)
-      if (existsSync(candidate)) {
-        try {
-          loaded = turnsOf(candidate)
-          break
-        } catch {
-          loaded = null
-        }
-      }
-    }
-    transcriptCache.set(key, loaded)
-  }
-  return transcriptCache.get(key)?.find(t => t.index === turnIndex)
-}
+const findOriginalTurn = turnLookup(projectsRoots(values['projects-root']), true)
 
 let hasUnrecomputedStoredCounts = false
 
-// Recompute skim and full from saved text, and recompute original and recall from local transcripts when available.
 const recompute = (row: Row): Row => {
-  const sized = row.text === undefined ? row : { ...row, ...measure(row.text) }
+  let fullText: string | undefined
+  let sized = row
+  if (row.text !== undefined) {
+    if (!row.text.includes('{{')) {
+      const count = words(row.text)
+      fullText = row.text
+      sized = { ...row, skim: count, full: count }
+    } else {
+      const parts = parse(row.text)
+      fullText = draw(parts, 'all')
+      sized = { ...row, skim: words(draw(parts, new Set())), full: words(fullText) }
+    }
+  }
   if (sized.source !== 'replay') return sized
   const origTurn = findOriginalTurn(sized.project, sized.session, sized.turn)
   if (origTurn !== undefined) {
     const plainOriginal = render(origTurn.reply, 'all')
     const original = words(plainOriginal)
-    const rec = sized.rewritten && sized.text !== undefined ? recall(plainOriginal, render(sized.text, 'all')) : 1
-    return { ...sized, original, recall: rec, counter: 'clause-v1' }
+    const rec = sized.rewritten && fullText !== undefined ? recall(plainOriginal, fullText) : 1
+    return { ...sized, original, recall: rec, measureSha256: MEASURE_SHA256 }
   }
-  if (sized.counter !== 'clause-v1') hasUnrecomputedStoredCounts = true
+  if (sized.measureSha256 !== MEASURE_SHA256) hasUnrecomputedStoredCounts = true
   return sized
 }
 
-const replay = readRows(replayFile).filter(r => r.source === 'replay').map(recompute)
+const replay = readJsonl(replayFile, readRow).filter(r => r.source === 'replay').map(recompute)
 if (hasUnrecomputedStoredCounts) {
   console.error(
     `warning: ${replayFile} holds stored original/recall counts from an earlier counter and its source transcripts were not found locally to recompute them.`,
   )
 }
-const native = readRows(nativeFile).filter(r => r.source === 'native').map(recompute)
+const native = readJsonl(nativeFile, readRow).filter(r => r.source === 'native').map(recompute)
 const rewritten = replay.filter(r => r.rewritten)
 const noted = native.filter(r => r.read !== undefined)
 // Refuse empty replay inputs so tracked results.md and results.csv are never overwritten with empty sections.
@@ -115,32 +205,27 @@ if (values.native !== undefined && values.native !== 'none' && native.length ===
   fail(`No native rows in ${nativeFile}. Pass --native none to omit the Native section.`)
 }
 
-const graded: Graded[] = coverageFile !== 'none' && existsSync(coverageFile)
-  ? readFileSync(coverageFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Graded)
-  : []
+const graded = readJsonl(coverageFile, readGraded)
 if (values.coverage !== undefined && values.coverage !== 'none' && graded.length === 0) {
   fail(`No coverage rows in ${coverageFile}. Pass --coverage none to omit the Coverage section.`)
 }
 if (graded.length > 0) {
   const byFullSlot = new Map<string, Row>()
-  const byShortSlot = new Map<string, Row>()
   for (const r of replay) {
-    byFullSlot.set(`${r.project ?? ''}#${r.session ?? ''}#${r.turn ?? -1}`, r)
-    byShortSlot.set(`${r.project ?? ''}#${(r.session ?? '').slice(0, 8)}#${r.turn ?? -1}`, r)
+    if (r.turn !== undefined) byFullSlot.set(slotKey({ project: r.project ?? '', session: r.session ?? '', turn: r.turn }), r)
   }
   for (const g of graded) {
     if (g.turn === undefined) {
       fail(`Coverage input ${coverageFile} holds a row with no turn index (${g.project}#${g.session ?? ''}).`)
     }
-    const matched =
-      byFullSlot.get(`${g.project}#${g.session ?? ''}#${g.turn}`) ??
-      byShortSlot.get(`${g.project}#${(g.session ?? '').slice(0, 8)}#${g.turn}`)
+    const key = slotKey({ project: g.project, session: g.session ?? '', turn: g.turn })
+    const matched = byFullSlot.get(key)
     if (matched === undefined || !matched.rewritten || matched.text === undefined) {
-      fail(`Coverage input ${coverageFile} names a row absent or unrewritten in ${replayFile} (${g.project}#${g.session ?? ''}#${g.turn}).`)
+      fail(`Coverage input ${coverageFile} names a row absent or unrewritten in ${replayFile} (${key}).`)
     }
-    const expectedDigest = sha256(matched.text)
+    const expectedDigest = hash('sha256', matched.text)
     if (g.rewrite !== expectedDigest) {
-      fail(`Coverage input ${coverageFile} does not match the rewrite text in ${replayFile} at ${g.project}#${g.session ?? ''}#${g.turn} (expected rewrite digest ${expectedDigest.slice(0, 12)}, got ${g.rewrite ? g.rewrite.slice(0, 12) : 'missing'}). Re-run bench/coverage.ts against ${replayFile}.`)
+      fail(`Coverage input ${coverageFile} does not match the rewrite text in ${replayFile} at ${key} (expected rewrite digest ${expectedDigest.slice(0, 12)}, got ${g.rewrite ? g.rewrite.slice(0, 12) : 'missing'}). Re-run bench/coverage.ts against ${replayFile}.`)
     }
   }
 }
@@ -152,17 +237,8 @@ const median = (xs: number[]) => {
   return s.length === 0 ? NaN : s.length % 2 ? at((s.length - 1) / 2) : (at(s.length / 2 - 1) + at(s.length / 2)) / 2
 }
 const pct = (x: number) => `${Math.round(x * 100)}%`
-const credit = (v: string) => (v === 'yes' ? 1 : v === 'partly' ? 0.5 : 0)
-
-function seeded(seed: number): () => number {
-  let state = seed
-  return () => {
-    state = (state + 0x6d2b79f5) | 0
-    let t = Math.imul(state ^ (state >>> 15), 1 | state)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32
-  }
-}
+// Round recall to 4 decimal places in one place so results.md percentages and results.csv cells recompute identically.
+const rowRecall = (r: Row): number => Number((r.recall ?? (r.rewritten ? 0 : 1)).toFixed(4))
 
 /** Session-clustered 95% bootstrap interval for `sum(part) / sum(whole)` over sorted session keys. */
 function sessionInterval(items: { sessionKey: string; part: number; whole: number }[], draws = 10_000): string {
@@ -177,7 +253,8 @@ function sessionInterval(items: { sessionKey: string; part: number; whole: numbe
     .filter(s => s.whole > 0)
   if (sessions.length < 2) return 'n/a (1 session)'
   const rand = seeded(1)
-  const found = Array.from({ length: draws }, () => {
+  const found = new Float64Array(draws)
+  for (let k = 0; k < draws; k++) {
     let p = 0, w = 0
     for (let i = 0; i < sessions.length; i++) {
       const s = sessions[Math.floor(rand() * sessions.length)]
@@ -186,8 +263,9 @@ function sessionInterval(items: { sessionKey: string; part: number; whole: numbe
         w += s.whole
       }
     }
-    return p / w
-  }).sort((a, b) => a - b)
+    found[k] = p / w
+  }
+  found.sort()
   const low = found[Math.floor(0.025 * found.length)] ?? NaN
   const high = found[Math.floor(0.975 * found.length)] ?? NaN
   return `${pct(low)}–${pct(high)}`
@@ -211,28 +289,27 @@ const generatedCmd = anyExplicit
 
 const lines: string[] = ['# cc-stretch benchmark results', '']
 lines.push(`Generated by \`${generatedCmd}\`. **skim**: a reply with every stretch closed. **full**: every stretch open. **read**: only the stretches the reader opened.`, '')
-if (replay.length > 0) {
-  const projects = [...new Set(replay.map(r => r.project))]
-  lines.push('## Replay: real replies from greenfield coding sessions, rewritten with the cc-stretch guide', '')
-  lines.push('The comparison is with the reply as it was first written: what you would have read without cc-stretch. Intervals resample sessions (10,000 draws).', '')
-  lines.push('| project | sessions | replies | rewritten | original words | skim words | skim / original | 95% session CI | median per reply | full / original |', '|---|---|---|---|---|---|---|---|---|---|')
-  for (const p of [...projects, undefined]) {
-    const set = p === undefined ? replay : replay.filter(r => r.project === p)
-    const sessionKeyOf = (r: Row) => `${projectName(r.project)}#${(r.session ?? '').slice(0, 8)}`
-    const sessionCount = new Set(set.map(sessionKeyOf)).size
-    const original = sum(set.map(r => r.original ?? r.full))
-    const ci = sessionInterval(set.map(r => ({ sessionKey: sessionKeyOf(r), part: r.skim, whole: r.original ?? r.full })))
-    lines.push(`| ${p === undefined ? '**all**' : projectName(p)} | ${sessionCount} | ${set.length} | ${set.filter(r => r.rewritten).length} | ${original} | ${sum(set.map(r => r.skim))} | **${pct(sum(set.map(r => r.skim)) / original)}** | ${ci} | ${pct(median(set.map(r => r.skim / (r.original ?? r.full))))} | ${pct(sum(set.map(r => r.full)) / original)} |`)
-  }
-  lines.push('')
-  if (rewritten.length > 0) {
-    const meanRecall = pct(sum(rewritten.map(r => r.recall ?? 0)) / rewritten.length)
-    const minRecall = pct(Math.min(...rewritten.map(r => r.recall ?? 0)))
-    const recallDesc = hasUnrecomputedStoredCounts
-      ? `content words as stored when the replay file was written (lowest ${minRecall}; source transcripts were not found locally to recompute original words and clause-bound recall)`
-      : `content words, CJK characters, and clause-bound numbers and negations (lowest ${minRecall})`
-    lines.push(`Fidelity of the ${rewritten.length} rewrites: with every stretch open, the text kept a mean ${meanRecall} of the original's ${recallDesc}. Full words exceed original words where rewrites coin a new short-form summary sentence (such as a status-block gist) and preserve it inside the long form. Replies under 40 words need no stretches by the guide's own rule and were counted as written.`, '')
-  }
+const projects = [...new Set(replay.map(r => r.project))]
+lines.push('## Replay: real replies from greenfield coding sessions, rewritten with the cc-stretch guide', '')
+lines.push('The comparison is with the reply as it was first written: what you would have read without cc-stretch. Intervals resample sessions (10,000 draws).', '')
+lines.push('| project | sessions | replies | rewritten | original words | skim words | skim / original | 95% session CI | median per reply | full / original |', '|---|---|---|---|---|---|---|---|---|---|')
+for (const p of [...projects, undefined]) {
+  const set = p === undefined ? replay : replay.filter(r => r.project === p)
+  const sessionKeyOf = (r: Row) => `${projectName(r.project)}#${(r.session ?? '').slice(0, 8)}`
+  const sessionCount = new Set(set.map(sessionKeyOf)).size
+  const original = sum(set.map(r => r.original ?? r.full))
+  const ci = sessionInterval(set.map(r => ({ sessionKey: sessionKeyOf(r), part: r.skim, whole: r.original ?? r.full })))
+  lines.push(`| ${p === undefined ? '**all**' : projectName(p)} | ${sessionCount} | ${set.length} | ${set.filter(r => r.rewritten).length} | ${original} | ${sum(set.map(r => r.skim))} | **${pct(sum(set.map(r => r.skim)) / original)}** | ${ci} | ${pct(median(set.map(r => r.skim / (r.original ?? r.full))))} | ${pct(sum(set.map(r => r.full)) / original)} |`)
+}
+lines.push('')
+if (rewritten.length > 0) {
+  const recalls = rewritten.map(rowRecall)
+  const meanRecall = pct(sum(recalls) / recalls.length)
+  const minRecall = pct(Math.min(...recalls))
+  const recallDesc = hasUnrecomputedStoredCounts
+    ? `content words as stored when the replay file was written (lowest ${minRecall}; source transcripts were not found locally to recompute original words and clause-bound recall)`
+    : `content words, CJK characters, and clause-bound numbers and negations (lowest ${minRecall})`
+  lines.push(`Fidelity of the ${rewritten.length} rewrites: with every stretch open, the text kept a mean ${meanRecall} of the original's ${recallDesc}. Full words exceed original words where rewrites coin a new short-form summary sentence (such as a status-block gist) and preserve it inside the long form. Replies under ${SHORT_WORDS} words need no stretches by the guide's own rule and were counted as written.`, '')
 }
 if (graded.length > 0) {
   const replies = graded.length / 2
@@ -243,7 +320,7 @@ if (graded.length > 0) {
     const set = graded.filter(g => g.version === version)
     const points = sum(set.map(g => g.points)), yes = sum(set.map(g => g.yes)), partly = sum(set.map(g => g.partly))
     const top = set.flatMap(g => (g.verdicts ?? []).slice(0, 3))
-    lines.push(`| ${version} | ${points} | ${yes} | ${partly} | ${points - yes - partly} | **${pct((yes + partly / 2) / points)}** | **${pct(sum(top.map(credit)) / top.length)}** |`)
+    lines.push(`| ${version} | ${points} | ${yes} | ${partly} | ${points - yes - partly} | **${pct((yes + partly / 2) / points)}** | **${pct(sum(top.map(gradeCredit)) / top.length)}** |`)
   }
   lines.push('', 'Coverage counts a caught point as 1 and a partly caught one as 0.5. "top three" scores the first three points of each reply.', '')
 }
@@ -262,13 +339,13 @@ const csv = [
   'section,project,session,reply,rewritten,original_words,skim_words,full_words,read_words,content_recall,reader_saw,points,caught,partly,top3_points,top3_credit',
   ...replay.map(r => [
     'replay', projectName(r.project), (r.session ?? '').slice(0, 8), r.turn ?? '', Boolean(r.rewritten),
-    r.original ?? r.full, r.skim, r.full, '', (r.recall ?? 1).toFixed(3), '', '', '', '', '', '',
+    r.original ?? r.full, r.skim, r.full, '', rowRecall(r).toFixed(4), '', '', '', '', '', '',
   ].join(',')),
   ...graded.map(g => {
     const top = (g.verdicts ?? []).slice(0, 3)
     return [
       'coverage', projectName(g.project), (g.session ?? '').slice(0, 8), g.turn ?? '', '',
-      '', '', '', '', '', g.version, g.points, g.yes, g.partly, top.length, sum(top.map(credit)),
+      '', '', '', '', '', g.version, g.points, g.yes, g.partly, top.length, sum(top.map(gradeCredit)),
     ].join(',')
   }),
   ...native.map(r => [

@@ -5,7 +5,8 @@
 // the transcript. Prints counts, and no text of any reply.
 //   node bench/depth.ts ~/.claude/projects/*/*.jsonl
 import { parse, stretches } from '../hooks/parse.ts'
-import { isRecordedProductSession, LONG_WORDS, render, words } from './measure.ts'
+import { draw, LONG_WORDS, words } from './measure.ts'
+import { isRecordedProductSession } from './requests.ts'
 import { sessionOf } from './transcripts.ts'
 
 /** Each depth's name and the context tokens it ends before. */
@@ -27,15 +28,16 @@ const add = (count: Count, isStretched: boolean) => {
 const share = ({ replies, stretched }: Count) => (replies === 0 ? 'none' : `${stretched} of ${replies} (${Math.round((100 * stretched) / replies)}%)`)
 const mean = (xs: number[]) => (xs.length === 0 ? 0 : xs.reduce((a, b) => a + b, 0) / xs.length)
 
+type Pair = { from: number; to: number }
 const byGuide = counts(['carried the guide', 'carried no guide', 'was not recorded'])
 const byDepth = counts(DEPTHS.map(([name]) => name))
-const pairedByDepth: Record<(typeof LATER_DEPTHS)[number], { early: number; deep: number }[]> = {
+const pairedByDepth: Record<(typeof LATER_DEPTHS)[number], Pair[]> = {
   '100k to 200k': [],
   '200k to 400k': [],
   '400k and over': [],
 }
 const byLast = counts(['after a stretched one', 'after a plain one'])
-const pairedTransitions: { afterStretched: number; afterPlain: number }[] = []
+const pairedTransitions: Pair[] = []
 const paths = process.argv.slice(2)
 let unread = 0
 let recordedProduct = 0
@@ -59,8 +61,10 @@ for (const path of paths) {
   for (const turn of session.turns) {
     // Count words with every stretch open (`full`), not raw markup (`short + long`), so an unstretched
     // reply of 130 words and the same reply with 25 words of short forms meet the same bar.
-    if (words(render(turn.reply, 'all')) < LONG_WORDS) continue
-    const isStretched = stretches(parse(turn.reply)).length > 0
+    const parts = turn.reply.includes('{{') ? parse(turn.reply) : undefined
+    const fullWords = parts === undefined ? words(turn.reply) : words(draw(parts, 'all'))
+    if (fullWords < LONG_WORDS) continue
+    const isStretched = parts !== undefined && stretches(parts).length > 0
     const { guided, context } = turn
     add(byGuide[guided === undefined ? 'was not recorded' : guided ? 'carried the guide' : 'carried no guide'], isStretched)
     if (guided !== true) {
@@ -80,8 +84,8 @@ for (const path of paths) {
   }
   if (sessionByLast['after a stretched one'].replies > 0 && sessionByLast['after a plain one'].replies > 0) {
     pairedTransitions.push({
-      afterStretched: sessionByLast['after a stretched one'].stretched / sessionByLast['after a stretched one'].replies,
-      afterPlain: sessionByLast['after a plain one'].stretched / sessionByLast['after a plain one'].replies,
+      from: sessionByLast['after a stretched one'].stretched / sessionByLast['after a stretched one'].replies,
+      to: sessionByLast['after a plain one'].stretched / sessionByLast['after a plain one'].replies,
     })
   }
   // Pair each deep bucket against the same session's own under-100k rate so cross-session baseline differences cancel out.
@@ -92,30 +96,28 @@ for (const path of paths) {
       const deep = guidedLong.filter(t => t.depth === bucket)
       if (deep.length > 0) {
         const deepRate = deep.filter(t => t.isStretched).length / deep.length
-        pairedByDepth[bucket].push({ early: earlyRate, deep: deepRate })
+        pairedByDepth[bucket].push({ from: earlyRate, to: deepRate })
       }
     }
   }
 }
 
 const table = (title: string, rows: Record<string, Count>) => [title, ...Object.entries(rows).map(([name, count]) => `  ${name}: ${share(count)}`)].join('\n')
-const pairedLines = LATER_DEPTHS.map(bucket => {
-  const pairs = pairedByDepth[bucket]
-  if (pairs.length === 0) return `  ${bucket}: no session spans under 100k and ${bucket}`
-  const earlyPct = Math.round(100 * mean(pairs.map(p => p.early)))
-  const deepPct = Math.round(100 * mean(pairs.map(p => p.deep)))
-  const deltaPts = Math.round(100 * mean(pairs.map(p => p.deep - p.early)))
-  const sign = deltaPts > 0 ? '+' : ''
-  return `  ${bucket}: ${pairs.length} sessions, under 100k ${earlyPct}% -> ${bucket} ${deepPct}% (mean within-session change ${sign}${deltaPts} pts)`
-})
-const transitionPairedLine = (() => {
-  if (pairedTransitions.length === 0) return '  Paired within sessions holding both transitions: no session holds both transitions'
-  const sPct = Math.round(100 * mean(pairedTransitions.map(p => p.afterStretched)))
-  const pPct = Math.round(100 * mean(pairedTransitions.map(p => p.afterPlain)))
-  const delta = Math.round(100 * mean(pairedTransitions.map(p => p.afterPlain - p.afterStretched)))
-  const sign = delta > 0 ? '+' : ''
-  return `  Paired within sessions holding both transitions: ${pairedTransitions.length} sessions, after a stretched one ${sPct}% -> after a plain one ${pPct}% (mean within-session change ${sign}${delta} pts)`
-})()
+const pairedChange = (pairs: Pair[], fromLabel: string, toLabel: string) => {
+  const fromPct = Math.round(100 * mean(pairs.map(p => p.from)))
+  const toPct = Math.round(100 * mean(pairs.map(p => p.to)))
+  const delta = Math.round(100 * mean(pairs.map(p => p.to - p.from)))
+  return `${pairs.length} sessions, ${fromLabel} ${fromPct}% -> ${toLabel} ${toPct}% (mean within-session change ${delta > 0 ? '+' : ''}${delta} pts)`
+}
+const pairedLines = LATER_DEPTHS.map(bucket =>
+  pairedByDepth[bucket].length === 0
+    ? `  ${bucket}: no session spans under 100k and ${bucket}`
+    : `  ${bucket}: ${pairedChange(pairedByDepth[bucket], 'under 100k', bucket)}`,
+)
+const transitionPairedLine =
+  pairedTransitions.length === 0
+    ? '  Paired within sessions holding both transitions: no session holds both transitions'
+    : `  Paired within sessions holding both transitions: ${pairedChange(pairedTransitions, 'after a stretched one', 'after a plain one')}`
 console.log(
   [
     `Replies of ${LONG_WORDS} full words or more that hold a stretch, in ${paths.length - unread - recordedProduct} transcripts${unread > 0 ? ` (${unread} more could not be read)` : ''}${recordedProduct > 0 ? ` (${recordedProduct} recorded test or demo sessions left out)` : ''}.`,

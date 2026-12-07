@@ -26,12 +26,7 @@ export function readingNoteFor(reply: string, openedNames?: readonly string[]): 
         .filter(isLinkable)
         .map(stretch => ({ stretch, opened: openedOf(stretch, names) }))
     })
-  if (written.length === 0) {
-    if (openedNames.length > 0) {
-      throw new Error(`readingNoteFor: reply holds no linkable stretch, cannot open ${JSON.stringify(openedNames[0])}`)
-    }
-    return undefined
-  }
+  if (written.length === 0 && openedNames.length === 0) return undefined
   const opened: OpenedStretch[] = []
   for (const raw of openedNames) {
     const target = raw.trim()
@@ -58,7 +53,7 @@ export function readingNoteFor(reply: string, openedNames?: readonly string[]): 
  * wire when `CLAUDE_CODE_EXTRA_BODY` sets `{ messages }`, with each turn's Stretchtext reading note
  * attached as `<system-reminder>` on the user message that follows it. Undefined for a single-turn task.
  */
-export function MESSAGES(task: Task): WireMessage[] | undefined {
+export function messagesOf(task: Task): WireMessage[] | undefined {
   if (task.kind === 'rewrite' || task.turns === undefined || task.turns.length === 0) return undefined
   const messages: WireMessage[] = []
   let pendingNote: string | undefined
@@ -85,7 +80,7 @@ export function MESSAGES(task: Task): WireMessage[] | undefined {
 
 /** Renders the full writer input of `task` for `comparison.html`, including prior turns and reading notes when present. */
 export function promptForComparison(task: Task): string {
-  const messages = MESSAGES(task)
+  const messages = messagesOf(task)
   if (messages === undefined) return ANSWER(task)
   return messages
     .map((m, i) => `[turn ${Math.floor(i / 2) + 1} · ${m.role}]\n${m.content.map(block => block.text).join('\n\n')}`)

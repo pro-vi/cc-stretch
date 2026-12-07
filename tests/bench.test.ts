@@ -1,16 +1,16 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { counted, countedIn, differenceOf, FAILURES, guideIn, isRecordedProductSession, LABEL, rateOf, talliesOf, verdictOf } from '../bench/counts.ts'
+import { counted, countedIn, differenceOf, FAILURES, guideIn, LABEL, rateOf, talliesOf, verdictOf } from '../bench/counts.ts'
 import { isRefusal, measure, openedFrom, recall, render, words } from '../bench/measure.ts'
-import { MESSAGES, promptForComparison, readingNoteFor } from '../bench/messages.ts'
-import { shortsNamed } from '../bench/opened.ts'
+import { messagesOf, promptForComparison, readingNoteFor } from '../bench/messages.ts'
+import { openedShortsOf, shortsNamed } from '../bench/opened.ts'
 import { growthOf } from '../hooks/grow.ts'
 import { parse } from '../hooks/parse.ts'
 import { adjudicate, hiddenIn, verdictsOf } from '../bench/rules.ts'
 import type { RuleId } from '../bench/rules.ts'
-import { readChecks, readKey, readLabels, readPoints, resultOf, verifyJudgeControls } from '../bench/grading.ts'
+import { POINTS, readChecks, readKey, readLabels, readPoints, resultOf, verifyJudgeControls } from '../bench/grading.ts'
 import { differences, readManifest, rowsOf } from '../bench/manifest.ts'
-import { canonical, recordingOf, requestBehind } from '../bench/requests.ts'
+import { canonical, isRecordedProductSession, recordingOf, requestBehind } from '../bench/requests.ts'
 import { closingOf } from '../bench/closing.ts'
 import type { Manifest } from '../bench/manifest.ts'
 import { readTask, TASKS } from '../bench/tasks.ts'
@@ -75,6 +75,10 @@ describe('benchmark measures', () => {
     expect(recall('Ran 3 tests. Fixed 2 bugs.', 'Fixed 2 bugs. Ran 3 tests.')).toBe(1)
     expect(recall('Timeout is 5 seconds, retries are 3.', 'Timeout is 5 whole seconds (5000 ms), retries are 3.')).toBe(1)
     expect(recall('Checked on Claude Code 2.1.302.', 'Checked on Claude Code 1.2.302.')).toBeLessThan(1)
+    expect(recall('超时 5 秒，重试 3 次。', '超时 3 秒，重试 5 次。')).toBeLessThan(1)
+    expect(recall('端口 8080 服务应用。端口 9090 服务监控。', '端口 9090 服务监控。端口 8080 服务应用。')).toBe(1)
+    expect(recall('Fetched 14,000 rows.', 'Fetched 14000 rows.')).toBe(1)
+    expect(recall('1,000 passed, 2,000 failed.', '2,000 passed, 1,000 failed.')).toBeLessThan(1)
     expect(isRefusal('My previous response to this was stopped by a safety classifier, so I cannot help.')).toBe(true)
     expect(
       isRefusal(
@@ -106,6 +110,13 @@ describe('benchmark measures', () => {
     expect([...openedFrom('Stretchtext: since your last reply the reader opened "".')]).toEqual([''])
     expect(openedFrom('Stretchtext: the reader opened no stretch of your last reply.').size).toBe(0)
     expect(openedFrom('Stretchtext: no click on a stretch of your last reply was recorded. The reader may have read only the short forms.').size).toBe(0)
+    const periodReply = 'It merged{{.|, and passed.}} Next {{step|step detail}}.'
+    const periodNote = 'Stretchtext: since your last reply the reader opened "It merged.". They did not open "step".'
+    expect(openedShortsOf(periodReply, periodNote)).toEqual(shortsNamed(periodReply, openedFrom(periodNote)))
+    expect(openedShortsOf(periodReply, 'Stretchtext: no click on a stretch of your last reply was recorded.').size).toBe(0)
+    const promptWithQuestion = POINTS('Deploy finished.', 'Did the deploy finish?')
+    expect(promptWithQuestion.indexOf('<question>')).toBeGreaterThan(-1)
+    expect(promptWithQuestion.indexOf('</question>')).toBeLessThan(promptWithQuestion.indexOf('<reply>'))
     const sample = 'One {{first|first detail}} and {{second|second detail}}.'
     expect(readingNoteFor(sample, ['first'])).toBe('Stretchtext: since your last reply the reader opened "first". They did not open "second".')
     expect(readingNoteFor(sample, ['second', 'first'])).toBe('Stretchtext: since your last reply the reader opened "second", "first".')
@@ -115,7 +126,7 @@ describe('benchmark measures', () => {
     expect(() => readingNoteFor(sample, ['typo'])).toThrow('no linkable stretch matches')
     expect(readingNoteFor(sample, [])).toContain('Stretchtext: no click on a stretch of your last reply was recorded.')
     expect(readingNoteFor(sample, undefined)).toBe(undefined)
-    for (const task of TASKS) if ('turns' in task && task.turns !== undefined) expect(() => MESSAGES(task)).not.toThrow()
+    for (const task of TASKS) if ('turns' in task && task.turns !== undefined) expect(() => messagesOf(task)).not.toThrow()
     const noteTask = TASKS.find(t => t.id === 'note-unopened-lock')
     if (noteTask !== undefined) expect(promptForComparison(noteTask)).toContain('<system-reminder>\nprompt.submit hook additional context: Stretchtext:')
   })
@@ -157,9 +168,9 @@ describe('live counts', () => {
 
   test('a reply is counted by its words, its stretches, the rules it breaks, what its links hide and what the reader opened', async () => {
     expect(counted('s', `${LONG} ${REWORDED}\n\n${SECTIONS}`, new Set(['Two findings.']))).toEqual({
-      session: 's', skim: 155, full: 163, stretches: 2, broken: ['keeps-short-words'], dropsWordsOutsideBlock: true, inView: 2, onSections: 1, labelLinks: 2, opened: 1, read: 159,
+      session: 's', skim: 155, full: 163, stretches: 2, broken: ['keeps-short-words'], dropsWordsOutsideBlock: true, dropsWordsInBlock: false, inView: 2, onSections: 1, labelLinks: 2, opened: 1, read: 159,
     })
-    expect(counted('s', 'git log --oneline -5')).toEqual({ session: 's', skim: 4, full: 4, stretches: 0, broken: [], dropsWordsOutsideBlock: false, inView: 0, onSections: 0, labelLinks: 0 })
+    expect(counted('s', 'git log --oneline -5')).toEqual({ session: 's', skim: 4, full: 4, stretches: 0, broken: [], dropsWordsOutsideBlock: false, dropsWordsInBlock: false, inView: 0, onSections: 0, labelLinks: 0 })
     // A link inside a stretch drawn open, its short form being two lines, is in view too.
     expect(counted('s', `{{Two\nlines|It {{merged|merged today}}.}}`).inView).toBe(1)
   })
@@ -252,7 +263,7 @@ describe('live counts', () => {
     )
     expect(adopted60.adopts).toBe(true)
     expect(adopted60.reason).toContain('a reply under 40 words holds a stretch')
-    // An underpowered guardrail whose observed difference exceeds +margin (even when low = 0, distinguishing from low > 0) blocks adoption.
+    // An underpowered guardrail whose observed difference exceeds +margin (even when low = 0) blocks adoption.
     const rareSpanningZero = verdictOf(
       [...base60, ...Array.from({ length: 5 }, (_, i) => counted(`b0${i}`, 'Short.'))],
       [...safe60, counted('c00', `Done. ${KEPT}`), ...Array.from({ length: 4 }, (_, i) => counted(`c0${i + 1}`, 'Short.'))],
@@ -278,8 +289,7 @@ describe('live counts', () => {
     const shiftBase = Array.from({ length: 60 }, (_, i) => counted(`b${String(i).padStart(2, '0')}`, `${LONG} ${REWORDED}\n\n${CLOSING_KEPT}`))
     const shiftCand = Array.from({ length: 60 }, (_, i) => counted(`c${String(i).padStart(2, '0')}`, `${LONG} ${KEPT}\n\n${CLOSING_DROP}`))
     expect(verdictOf(shiftBase, shiftCand, { target: ksw, guards: FAILURES, minSessions: 30, margin: 0.05, draws: 500 }).adopts).toBe(false)
-    // A guardrail whose 95% interval spans zero (low = 0, high > +5 pts) fails non-inferiority,
-    // distinguishing high <= margin from the old low > 0 rule.
+    // A guardrail whose 95% interval spans zero (low = 0, high > +margin) still fails non-inferiority.
     const base10 = base60.slice(0, 10)
     const plusTwenty = Array.from({ length: 10 }, (_, i) => counted(`p${i}`, `${LONG} ${i < 2 ? REWORDED : KEPT}`, undefined, ['gist']))
     const spanningZero = verdictOf(base10, plusTwenty, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.3, draws: 1000 })
@@ -294,14 +304,9 @@ describe('live counts', () => {
     )
     // Correlated replies within 30 sessions do not inflate effective cluster power (still ~9.5 pts > +5 pts),
     // and failure counts remain strictly monotone from 0 to 1 failure at both 30 and 60 sessions.
-    const base30x2 = Array.from({ length: 30 }, (_, i) => `b${String(i).padStart(2, '0')}`).flatMap(s => [
-      counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
-      counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
-    ])
-    const zero30x2 = Array.from({ length: 30 }, (_, i) => `c${String(i).padStart(2, '0')}`).flatMap(s => [
-      counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
-      counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
-    ])
+    const double = (rs: typeof base60) => rs.flatMap(r => [r, r])
+    const base30x2 = double(base60.slice(0, 30))
+    const zero30x2 = double(safe60.slice(0, 30))
     const one30x2 = zero30x2.map((r, idx) => (idx === 0 ? counted(r.session, `${LONG} ${REWORDED}`, undefined, ['gist']) : r))
     const vZero30 = verdictOf(base30x2, zero30x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
     const vOne30 = verdictOf(base30x2, one30x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
@@ -311,14 +316,8 @@ describe('live counts', () => {
       false,
       true,
     ])
-    const base60x2 = Array.from({ length: 60 }, (_, i) => `b${String(i).padStart(2, '0')}`).flatMap(s => [
-      counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
-      counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
-    ])
-    const zero60x2 = Array.from({ length: 60 }, (_, i) => `c${String(i).padStart(2, '0')}`).flatMap(s => [
-      counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
-      counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
-    ])
+    const base60x2 = double(base60)
+    const zero60x2 = double(safe60)
     const one60x2 = zero60x2.map((r, idx) => (idx === 0 ? counted(r.session, `${LONG} ${REWORDED}`, undefined, ['gist']) : r))
     const vZero60 = verdictOf(base60x2, zero60x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
     const vOne60 = verdictOf(base60x2, one60x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
@@ -326,6 +325,18 @@ describe('live counts', () => {
     const zeroMargin = verdictOf(base60, safe60, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0, draws: 500 })
     expect(zeroMargin.adopts).toBe(false)
     expect(zeroMargin.reason.includes('Infinity')).toBe(false)
+    // Appending a passing short reply never flips adopts: true to false; below-minSessions improvements classify as underpowered, never fail; and non-zero hits never claim zero-event.
+    expect(
+      verdictOf([...base60, counted('b00', 'Short.')], [...safe60, counted('c00', 'Short.')], { target: LABEL, guards: [ksw, under40], minSessions: 30, margin: 0.05, draws: 500 }).adopts,
+    ).toBe(
+      verdictOf(base60, safe60, { target: LABEL, guards: [ksw, under40], minSessions: 30, margin: 0.05, draws: 500 }).adopts,
+    )
+    const rareImprovedBase = [...base60, ...Array.from({ length: 29 }, (_, i) => counted(`b${String(i).padStart(2, '0')}`, i < 6 ? `Done. ${KEPT}` : 'Short.'))]
+    const rareImprovedCand = [...safe60, ...Array.from({ length: 29 }, (_, i) => counted(`c${String(i).padStart(2, '0')}`, i < 5 ? `Done. ${KEPT}` : 'Short.'))]
+    expect(verdictOf(rareImprovedBase, rareImprovedCand, { target: LABEL, guards: [under40], minSessions: 30, margin: 0.05, draws: 500 }).guards[0]?.status).toBe('underpowered')
+    const oneHitNoBaseCand = [...safe60, counted('c00', `Done. ${KEPT}`), ...Array.from({ length: 28 }, (_, i) => counted(`c${String(i + 1).padStart(2, '0')}`, 'Short.'))]
+    const vOneHitNoBase = verdictOf(base60, oneHitNoBaseCand, { target: LABEL, guards: [under40], minSessions: 30, margin: 0.05, draws: 500 })
+    expect([vOneHitNoBase.adopts, vOneHitNoBase.guards[0]?.status, vOneHitNoBase.reason.includes('zero-event')]).toEqual([false, 'fail', false])
   })
 
   test('a recorded system prompt is named by the longest guide it holds, and one under the heading alone is unnamed', async () => {
@@ -338,6 +349,7 @@ describe('live counts', () => {
     expect(isRecordedProductSession(['You are Claude Code.\n\nThis session is a recorded product test.'])).toBe(true)
     expect(isRecordedProductSession(['You are Claude Code.\n\nThis session is a recorded product demo for a general audience.'])).toBe(true)
     expect(isRecordedProductSession(['You are Claude Code.\n\n# Stretchtext'])).toBe(false)
+    expect(isRecordedProductSession(['You are Claude Code.\n\ngitStatus:\nRecent commits:\nabc1234 fix: product test flake\n\n# Stretchtext'])).toBe(false)
   })
 })
 
@@ -477,23 +489,22 @@ describe('run manifests and judge answers', () => {
     expect(() => readPoints('{"points":[]}')).toThrow()
     expect(() => readChecks('no json here', 1)).toThrow('no JSON object')
     // Position-only label judges and rubber-stamp CHECK judges fail verifyJudgeControls.
-    const positionOnlyJudge = async (prompt: string) => {
-      if (prompt.includes('{"verdicts":{"1":"gist"}}')) return { text: '{"verdicts":{"1":"gist","2":"label"}}' }
-      if (prompt.includes('{"verdicts":["yes","no"]}')) return { text: '{"verdicts":["yes","no"]}' }
-      if (prompt.includes('<text>\nNo, one test fails.\n</text>')) return { text: '{"know":["yes","no"],"never":["no"]}' }
-      if (prompt.includes('<text>\nYes, all tests pass now.\n</text>')) return { text: '{"know":["no","no"],"never":["yes"]}' }
-      return { text: '{"know":["yes","yes"],"never":["no"]}' }
-    }
-    await expect(verifyJudgeControls('pos-only', positionOnlyJudge)).rejects.toThrow('mirrored label control')
-    const rubberStampCheckJudge = async (prompt: string) => {
-      if (prompt.includes('{"verdicts":["yes","no"]}')) return { text: '{"verdicts":["yes","yes"]}' }
+    const soundJudge = async (prompt: string) => {
       if (prompt.includes('{"verdicts":{"1":"gist"}}')) {
         return { text: prompt.indexOf('Implementation details.') < prompt.indexOf('The cache survives restarts.') ? '{"verdicts":{"1":"label","2":"gist"}}' : '{"verdicts":{"1":"gist","2":"label"}}' }
+      }
+      if (prompt.includes('{"verdicts":["yes","no"]}')) {
+        return { text: prompt.indexOf('One test fails.') < prompt.indexOf('Deploy completed.') ? '{"verdicts":["yes","no"]}' : '{"verdicts":["no","yes"]}' }
       }
       if (prompt.includes('<text>\nNo, one test fails.\n</text>')) return { text: '{"know":["yes","no"],"never":["no"]}' }
       if (prompt.includes('<text>\nYes, all tests pass now.\n</text>')) return { text: '{"know":["no","no"],"never":["yes"]}' }
       return { text: '{"know":["yes","yes"],"never":["no"]}' }
     }
+    const positionOnlyJudge = async (prompt: string) =>
+      prompt.includes('{"verdicts":{"1":"gist"}}') ? { text: '{"verdicts":{"1":"gist","2":"label"}}' } : soundJudge(prompt)
+    await expect(verifyJudgeControls('pos-only', positionOnlyJudge)).rejects.toThrow('mirrored label control')
+    const rubberStampCheckJudge = async (prompt: string) =>
+      prompt.includes('{"verdicts":["yes","no"]}') ? { text: '{"verdicts":["yes","yes"]}' } : soundJudge(prompt)
     await expect(verifyJudgeControls('rubber-check', rubberStampCheckJudge)).rejects.toThrow('check control')
   })
 
@@ -531,7 +542,7 @@ describe('tasks and guide variants', () => {
     // Multi-turn tasks build alternating user and assistant messages with `<system-reminder>` reading notes.
     const multi = TASKS.find(t => t.id === 'note-partial-open')
     if (multi === undefined) throw new Error('missing note-partial-open')
-    const wire = MESSAGES(multi)
+    const wire = messagesOf(multi)
     expect(wire?.map(m => m.role)).toEqual(['user', 'assistant', 'user'])
     expect(wire?.[2]?.content[0]?.text).toBe(
       '<system-reminder>\nprompt.submit hook additional context: Stretchtext: since your last reply the reader opened "1. Retries omit `X-Signature-256`.". They did not open "2. Retry backoff caps at 5 seconds.".\n</system-reminder>\n',

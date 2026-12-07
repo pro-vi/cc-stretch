@@ -4,7 +4,7 @@
 //   bun bench/stub/check.ts
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { GUIDE } from '../../hooks/guide.ts'
@@ -325,24 +325,8 @@ check('live counts leave out a session begun before --since, the replies it wrot
 // Recorded product-test and release-film demo sessions are left out of live counts, and --since filters early demo sessions before counting them as demo exclusions.
 const demoDir = join(scratch, 'live-demo')
 mkdirSync(demoDir)
-writeFileSync(
-  join(demoDir, 'demo-in-window.jsonl'),
-  [
-    JSON.stringify({ type: 'api-request-shape', shapeHash: 'shape-demo', shape: { system: [{ type: 'text', text: `This session is a recorded product demo for a general audience.\n\n${GUIDE}` }] } }),
-    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Demo?' } }),
-    JSON.stringify({ type: 'api-request', id: 'req-d1', shapeHash: 'shape-demo', params: { model: 'claude-opus-5-5' } }),
-    JSON.stringify({ type: 'assistant', requestRef: 'req-d1', timestamp: '2026-01-05T10:00:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: KEPT }], usage: { input_tokens: 10 } } }),
-  ].join('\n') + '\n',
-)
-writeFileSync(
-  join(demoDir, 'demo-early.jsonl'),
-  [
-    JSON.stringify({ type: 'api-request-shape', shapeHash: 'shape-demo', shape: { system: [{ type: 'text', text: `This session is a recorded product test.\n\n${GUIDE}` }] } }),
-    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Test?' } }),
-    JSON.stringify({ type: 'api-request', id: 'req-d0', shapeHash: 'shape-demo', params: { model: 'claude-opus-5-5' } }),
-    JSON.stringify({ type: 'assistant', requestRef: 'req-d0', timestamp: '2026-01-01T10:00:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: KEPT }], usage: { input_tokens: 10 } } }),
-  ].join('\n') + '\n',
-)
+transcript(demoDir, 'demo-in-window', `This session is a recorded product demo for a general audience.\n\n${GUIDE}`, [KEPT], '2026-01-05')
+transcript(demoDir, 'demo-early', `This session is a recorded product test.\n\n${GUIDE}`, [KEPT], '2026-01-01')
 const demoLive = live(['--guide', `candidate=${trialFile}`, '--since', '2026-01-02', ...liveFiles, join(demoDir, 'demo-in-window.jsonl'), join(demoDir, 'demo-early.jsonl')])
 check(
   'live counts exclude both product-test and film-demo sessions, counting only in-window guided demo turns under that exclusion',
@@ -438,16 +422,24 @@ check(
   closingDropRun.output,
 )
 transcript(closingDropDir, 'late-1', GUIDE, [`${LONG} ${PLAN}`], '2026-01-10')
-const untilFiltered = live(['--since', '2026-01-01', '--until', '2026-01-06', join(closingDropDir, 'base-1.jsonl'), join(closingDropDir, 'late-1.jsonl')])
+transcript(closingDropDir, 'continuing-1', GUIDE, [`${LONG} ${PLAN}`, `${LONG} ${PLAN}`], ['2026-01-05', '2026-01-10'])
+const untilCountsFile = join(scratch, 'until-counts.jsonl')
+const writeUntilCounts = live(['--write-counts', untilCountsFile, join(closingDropDir, 'base-1.jsonl'), join(closingDropDir, 'late-1.jsonl'), join(closingDropDir, 'continuing-1.jsonl')])
+const untilFiltered = live(['--since', '2026-01-01', '--until', '2026-01-06', join(closingDropDir, 'base-1.jsonl'), join(closingDropDir, 'late-1.jsonl'), join(closingDropDir, 'continuing-1.jsonl')])
+const untilFromCounts = live(['--since', '2026-01-01', '--until', '2026-01-06', '--counts', untilCountsFile])
 const badUntilOrder = live(['--since', '2026-01-06', '--until', '2026-01-01', join(closingDropDir, 'base-1.jsonl')])
 check(
-  'live counts support --until to freeze a trial window and refuse --until earlier than --since',
-  untilFiltered.status === 0 &&
+  'live counts support --until to freeze a trial window (both directly and across --counts) and refuse --until earlier than --since',
+  writeUntilCounts.status === 0 &&
+    untilFiltered.status === 0 &&
     untilFiltered.output.includes('written through 2026-01-06') &&
-    untilFiltered.output.includes('1 written after 2026-01-06') &&
+    untilFiltered.output.includes('2 written after 2026-01-06') &&
+    untilFromCounts.status === 0 &&
+    untilFromCounts.output.includes('2 written after 2026-01-06') &&
+    untilFromCounts.output.includes('| replies, in sessions | 3, in 2 |') &&
     badUntilOrder.status === 1 &&
     badUntilOrder.output.includes('earlier than --since'),
-  `${untilFiltered.output}\n${badUntilOrder.output}`,
+  `${untilFiltered.output}\n${untilFromCounts.output}\n${badUntilOrder.output}`,
 )
 // Paired within-session depth eliminates Simpson's paradox across sessions with different baseline stretch rates.
 const depthDir = join(scratch, 'depth-simpson')
@@ -469,15 +461,19 @@ depthSession('never-stretched', [
   { text: LONG, tokens: 50_000 },
   ...Array.from({ length: 10 }, () => ({ text: LONG, tokens: 450_000 })),
 ])
-const depthOut = spawnSync('node', [DEPTH, join(depthDir, 'always-stretched.jsonl'), join(depthDir, 'never-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl')], { encoding: 'utf8' })
-const nativeNodeOut = spawnSync('node', [NATIVE, join(depthDir, 'always-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl')], { encoding: 'utf8' })
+const corruptTranscript = join(depthDir, 'corrupt.jsonl')
+writeFileSync(corruptTranscript, '{"not json\n{"also":1}\n')
+const depthOut = spawnSync('node', [DEPTH, join(depthDir, 'always-stretched.jsonl'), join(depthDir, 'never-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl'), corruptTranscript], { encoding: 'utf8' })
+const nativeNodeOut = spawnSync('node', [NATIVE, join(depthDir, 'always-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl'), corruptTranscript], { encoding: 'utf8' })
 check(
-  'depth.ts and native.ts run under node, exclude demo sessions, and pair deep buckets within each session',
+  'depth.ts and native.ts run under node, exclude demo sessions, survive corrupt transcripts, and pair deep buckets within each session',
   depthOut.status === 0 &&
+    depthOut.stdout.includes('1 more could not be read') &&
     depthOut.stdout.includes('1 recorded test or demo sessions left out') &&
     depthOut.stdout.includes('200k to 400k: 1 sessions, under 100k 100% -> 200k to 400k 100% (mean within-session change 0 pts)') &&
     depthOut.stdout.includes('400k and over: 1 sessions, under 100k 0% -> 400k and over 0% (mean within-session change 0 pts)') &&
     nativeNodeOut.status === 0 &&
+    nativeNodeOut.stderr.includes('1 transcript(s) could not be read') &&
     nativeNodeOut.stdout.trim().split('\n').length === 11 &&
     !nativeNodeOut.stdout.includes('demo-in-window'),
   `${depthOut.stdout}\n${depthOut.stderr}\n${nativeNodeOut.stdout}\n${nativeNodeOut.stderr}`,
@@ -599,8 +595,17 @@ const mutatedPoints = JSON.parse(readFileSync(join(noToolsOut, 'points.json'), '
 mutatedPoints.points['0'] = ['Memory is fast.', 'SQLite persists.', 'Redis is shared.']
 writeFileSync(join(noToolsOut, 'points.json'), `${JSON.stringify(mutatedPoints, null, 2)}\n`)
 const staleReportNt = resendNt(['report'])
+const savedPointsRaw = readFileSync(join(noToolsOut, 'points.json'), 'utf8')
+rmSync(join(noToolsOut, 'points.json'))
+const orphanGradeReportNt = resendNt(['report'])
+writeFileSync(join(noToolsOut, 'points.json'), savedPointsRaw)
 const regradeNt = resendNt(['grade', '--judge', 'sonnet', '--case', '0'])
 const reportNt = resendNt(['report'])
+const g0GradePath = join(noToolsOut, 'grades', '0-g0-1.json')
+const g0GradeRaw = readFileSync(g0GradePath, 'utf8')
+writeFileSync(g0GradePath, JSON.stringify({ ...(JSON.parse(g0GradeRaw) as Record<string, unknown>), judge: 'opus' }, null, 2) + '\n')
+const mixedJudgeReportNt = resendNt(['report'])
+writeFileSync(g0GradePath, g0GradeRaw)
 // Empty exit-0 replies under --no-tools are recorded as 'empty', kept across resumes (not overwritten), and counted separately in report.
 const emptyNtOut = join(scratch, 'resend-empty-nt')
 const resendEmpty = (args: string[], env: Record<string, string> = {}) => bench([args[0] ?? '', '--out', emptyNtOut, ...args.slice(1)], env, RESEND)
@@ -621,8 +626,10 @@ check(
     badGradeNt.status === 1 &&
     gradeNt.status === 0 &&
     staleReportNt.status === 0 && !staleReportNt.output.includes('skim carries top-3 must-know points') &&
+    orphanGradeReportNt.status === 0 && !orphanGradeReportNt.output.includes('skim carries top-3 must-know points') &&
     regradeNt.status === 0 && regradeNt.output.includes('graded case 0, g0, repeat 1') &&
     reportNt.status === 0 &&
+    mixedJudgeReportNt.status === 1 && mixedJudgeReportNt.output.includes('was graded by') &&
     reportNt.output.includes('| asked for a tool | 0 | 0 |') &&
     reportNt.output.includes('| skim carries top-3 must-know points | 100% | 100% |') &&
     emptyFirst.status === 0 && emptyFirst.output.includes('replied with no text') &&
@@ -640,7 +647,7 @@ bench(['cases', '--out', pairedWeightOut, '--where', 'closing', ...sessionsTwo],
 mkdirSync(join(pairedWeightOut, 'replies'), { recursive: true })
 mkdirSync(join(pairedWeightOut, 'grades'), { recursive: true })
 const g0Hash = sha256(GUIDE)
-const ssHash = sha256(GUIDE.replace('- Stretches nest:', '- Stretches may nest:'))
+const ssHash = sha256(TRIAL)
 const caseZeroDropped = 'One two three {{four.|four five six.}}\n\n{{Status: built; ship next.|---\n\n**Next** · deploy\n\n---}}'
 const caseOneKept = `${Array.from({ length: 30 }, (_, i) => `w${i}`).join(' ')} {{thirty one thirty two.|thirty one thirty two thirty three.}}\n\n{{Status: built; ship next.|Status: built; ship next.\n\n---\n\n**Next** · deploy\n\n---}}`
 const ptsOne = ['Ship next.']
@@ -878,9 +885,22 @@ const killedSamePtsCov = runKilledAfterMs(
   { STUB_DELAY_MATCH: '\\bago\\.' },
   1300,
 )
+const badConcurrencyCov = spawnSync(
+  'node',
+  [COVERAGE, '--replay', fullReplayFile, '--slots', streamSlotsFile, '--projects-root', streamProjects, '--concurrency', '0', '--points-out', samePtsFile],
+  { encoding: 'utf8', env: { ...process.env, PATH: `${STUB}:${process.env.PATH ?? ''}` } },
+)
+const subThresholdFailCov = spawnSync(
+  'node',
+  [COVERAGE, '--replay', fullReplayFile, '--slots', streamSlotsFile, '--projects-root', streamProjects],
+  { encoding: 'utf8', env: { ...process.env, PATH: `${STUB}:${process.env.PATH ?? ''}`, STUB_FAIL_MATCH: '\\bago\\.|\\byet\\.' } },
+)
 check(
-  'coverage.ts runs 7 judge controls, fails upfront on bad --points-out/--slots/--points-in, preserves --points-in === --points-out across Ctrl-C, and flushes completed later slots',
+  'coverage.ts runs 7 judge controls, fails upfront on bad flags/--points-out/--slots/--points-in, exits 1 on slot failures, preserves --points-in === --points-out across Ctrl-C, and flushes completed later slots',
   badPointsOut.status !== 0 &&
+    badConcurrencyCov.status === 1 &&
+    readFileSync(samePtsFile, 'utf8') === samePtsInitial &&
+    subThresholdFailCov.status === 1 &&
     missingSlotCov.status === 1 &&
     missingPointsCov.status === 1 &&
     badJudgeCov.status === 1 &&
@@ -943,7 +963,7 @@ writeFileSync(
     .split('\n')
     .map(l => {
       const row = JSON.parse(l) as Record<string, unknown>
-      delete row.counter
+      delete row.measureSha256
       return JSON.stringify({ ...row, original: 999, recall: 0.5 })
     })
     .join('\n') + '\n',
@@ -968,6 +988,24 @@ const orphanReport = spawnSync(
   [REPORT, '--replay', orphanReplayFile, '--coverage', 'none', '--native', 'none', '--out-md', join(scratch, 'orphan.md'), '--out-csv', join(scratch, 'orphan.csv')],
   { encoding: 'utf8' },
 )
+const malformedRowFile = join(scratch, 'malformed-replay.jsonl')
+writeFileSync(malformedRowFile, '{"source":"replay","skim":"bad","full":10}\n')
+const malformedReport = spawnSync(
+  'node',
+  [REPORT, '--replay', malformedRowFile, '--coverage', 'none', '--native', 'none', '--out-md', join(scratch, 'bad.md'), '--out-csv', join(scratch, 'bad.csv')],
+  { encoding: 'utf8' },
+)
+const roundingReplayFile = join(scratch, 'rounding-replay.jsonl')
+writeFileSync(
+  roundingReplayFile,
+  `${JSON.stringify({ source: 'replay', project: 'no-local-transcript', session: 'sessr', turn: 0, original: 186, skim: 50, full: 190, rewritten: true, recall: 172 / 186 })}\n`,
+)
+const roundingReport = spawnSync(
+  'node',
+  [REPORT, '--replay', roundingReplayFile, '--coverage', 'none', '--native', 'none', '--out-md', join(scratch, 'round.md'), '--out-csv', join(scratch, 'round.csv')],
+  { encoding: 'utf8' },
+)
+const roundCsvVal = Number((readFileSync(join(scratch, 'round.csv'), 'utf8').trim().split('\n')[1] ?? '').split(',')[9])
 const validReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--coverage', fullCovFile, '--native', nativeSampleFile, '--projects-root', streamProjects, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
 const csvLines = existsSync(outCsvPath) ? readFileSync(outCsvPath, 'utf8').trim().split('\n') : []
 const csvParsed = csvLines.slice(1).map(l => l.split(','))
@@ -987,6 +1025,10 @@ check(
     orphanReport.status === 0 &&
     orphanReport.stderr.includes('holds stored original/recall counts from an earlier counter') &&
     readFileSync(join(scratch, 'orphan.md'), 'utf8').includes('stored when the replay file was written') &&
+    malformedReport.status === 1 &&
+    roundingReport.status === 0 &&
+    readFileSync(join(scratch, 'round.md'), 'utf8').includes('lowest 92%') &&
+    Math.round(roundCsvVal * 100) === 92 &&
     validReport.status === 0 &&
     readFileSync(outMdPath, 'utf8').includes('--replay') &&
     csvParsed.filter(cols => cols[0] === 'replay').length === 2 &&

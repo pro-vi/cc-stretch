@@ -1,12 +1,13 @@
 // Reads Claude Code session transcripts (the JSONL files under ~/.claude/projects, as written by
-// Claude Code 2.1.29x to 2.1.322) into turns: the person's prompt, the reply they read, the request
+// Claude Code 2.1.29x to 2.1.334) into turns: the person's prompt, the reply they read, the request
 // that wrote it (its system prompt, model and the context tokens it read) where the transcript
 // records it, and the reading note cc-stretch attached to their next prompt, if any. `turnsOf` gives
 // the turns; `sessionOf` gives them with each system prompt their requests carried.
-import { closeSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { GUIDE } from '../hooks/guide.ts'
-import { openedFrom } from './measure.ts'
-import { shortsNamed, stretchShortsOf } from './opened.ts'
+import { openedShortsOf } from './opened.ts'
 
 /** The guide's heading, which a system prompt holds when cc-stretch added the guide to it. */
 export const GUIDE_HEADING = GUIDE.slice(0, GUIDE.indexOf('\n'))
@@ -21,7 +22,7 @@ export type Turn = {
   at?: string
   /**
    * Whether the request that wrote the reply carried the guide in its system prompt, and the tokens
-   * that request read as context. Claude Code 2.1.300 to 2.1.322 record both; undefined where the
+   * that request read as context. Claude Code 2.1.300 to 2.1.334 record both; undefined where the
    * transcript does not.
    */
   guided?: boolean
@@ -163,7 +164,7 @@ export function sessionOf(path: string): Session {
     const last = turns.at(-1)
     if (note.includes('Stretchtext:') && last !== undefined) {
       const text = JSON.parse(`"${/Stretchtext:[^"\\]*(?:\\.[^"\\]*)*/.exec(note)?.[0] ?? ''}"`) as string
-      last.opened = shortsNamed(last.reply, openedFrom(text, stretchShortsOf(last.reply)))
+      last.opened = openedShortsOf(last.reply, text)
       continue
     }
     if (!current || row.type !== 'assistant') continue
@@ -183,4 +184,76 @@ export function sessionOf(path: string): Session {
   }
   close()
   return { turns, systems }
+}
+
+export type Slot = { project: string; session: string; turn: number }
+export const slotKey = (r: Slot): string => `${r.project}#${r.session}#${r.turn}`
+
+export function readSlot(line: string): Slot {
+  const raw: unknown = JSON.parse(line)
+  if (typeof raw !== 'object' || raw === null) throw new Error('--slots row is not an object')
+  const project = Reflect.get(raw, 'project'), session = Reflect.get(raw, 'session'), turn = Reflect.get(raw, 'turn')
+  if (typeof project !== 'string' || typeof session !== 'string' || !Number.isInteger(turn)) {
+    throw new Error('--slots row wants string project, string session, and integer turn')
+  }
+  return { project, session, turn: Number(turn) }
+}
+
+/** Discovers transcript `projects` roots: `[explicit]` when passed, otherwise `$CLAUDE_CONFIG_DIR/projects` and `~/.claude.../projects`. */
+export function projectsRoots(explicit?: string): string[] {
+  if (explicit !== undefined) return [explicit]
+  const home = homedir()
+  const candidates: string[] = []
+  if (process.env.CLAUDE_CONFIG_DIR !== undefined) candidates.push(join(process.env.CLAUDE_CONFIG_DIR, 'projects'))
+  candidates.push(join(home, '.claude', 'projects'))
+  try {
+    for (const entry of readdirSync(home).sort()) {
+      if (/^\.claude[-0-9a-z_]+$/i.test(entry)) candidates.push(join(home, entry, 'projects'))
+    }
+  } catch {}
+  return [...new Set(candidates)]
+}
+
+/** Memoized lookup of `(project, session, turn)` across one or more profile `projects` roots. */
+export function turnLookup(roots: readonly string[], swallowErrors = false): (project?: string, session?: string, turnIndex?: number) => Turn | undefined {
+  const cache = new Map<string, Turn[] | null>()
+  return (project, session, turnIndex) => {
+    if (project === undefined || session === undefined || turnIndex === undefined) return undefined
+    const key = `${project}#${session}`
+    if (!cache.has(key)) {
+      let loaded: Turn[] | null = null
+      let lastError: unknown
+      for (const root of roots) {
+        const candidate = join(root, project, `${session}.jsonl`)
+        if (existsSync(candidate)) {
+          try {
+            loaded = turnsOf(candidate)
+            lastError = undefined
+            break
+          } catch (error) {
+            lastError = error
+          }
+        }
+      }
+      if (lastError !== undefined && !swallowErrors) throw lastError
+      if (loaded === null && roots.length === 1 && !swallowErrors) {
+        loaded = turnsOf(join(roots[0] ?? '', project, `${session}.jsonl`))
+      }
+      cache.set(key, loaded)
+    }
+    return cache.get(key)?.find(t => t.index === turnIndex)
+  }
+}
+
+/** Deterministic Fisher-Yates shuffle + slice using the bench's LCG (`1664525`, `1013904223`). */
+export function sampleSeeded<T>(items: readonly T[], seed: number, limit: number): T[] {
+  let state = seed
+  const pick = () => ((state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+  const shuffled = [...items]
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(pick() * (i + 1))
+    const a = shuffled[i], b = shuffled[j]
+    if (a !== undefined && b !== undefined) [shuffled[i], shuffled[j]] = [b, a]
+  }
+  return shuffled.slice(0, limit)
 }
