@@ -1,9 +1,10 @@
 # Benchmark
 
 What the claim in the main README rests on. The current numbers are in
-[`results.md`](results.md), every one of them can be recomputed from
-[`results.csv`](results.csv) (one row per reply, counts only, no reply text), and the full audit
-and trade-off analysis is in [`REPORT.md`](REPORT.md).
+[`results.md`](results.md) (whose header records the exact `node bench/report.ts` flags that
+built it), every section of them — replay, coverage and native — can be recomputed from
+[`results.csv`](results.csv) (count-only rows per reply, no reply or point text), and the full
+audit and trade-off analysis is in [`REPORT.md`](REPORT.md).
 
 Three measures, each taken with the plugin's own parser (`measure.ts`):
 
@@ -20,8 +21,9 @@ adding nothing. Each rewrite is checked to keep the original's content words, nu
 negations with every stretch open. Replies under 40 words need no stretches by the guide's own rule
 and are counted as written. Across 69 replies in 18 sessions the skim was 28% of the original's
 words (95% session interval 23%–33%; 19% to 36% per project; 17% on the same 69 replies under the
-0.1.0 guide). With every stretch open, the 68 rewrites kept 99% of the original's content words on
-average (never below 95%), and ran 3% longer: where a rewrite coins a new short-form summary
+0.1.0 guide). With every stretch open, the 68 rewrites kept 99% of the original's content words,
+CJK characters, and ordered numbers and negations on average (never below 91%), and ran 3% longer:
+where a rewrite coins a new short-form summary
 sentence (such as a one-line gist over a closing status block) and obeys the rule that the long
 form keeps every short-form word, that summary line stays inside the long form too. (Repeating
 words already in the original inside `{{short|long}}` adds raw output tokens, not rendered `full`
@@ -38,18 +40,19 @@ the original reply or the other reader. Under the 0.6.0 guide across 158 points,
 68% and 46% on the same 158 points under the 0.1.0 guide). The rest is one click away.
 
 **Native** (`native.ts`). Replies written with the plugin on, with the reading notes that say what
-was opened. Across 166 stretched replies in 57 working sessions under 0.6.0 (leaving out
-`product test` sessions), the skim was 48% of the full text (33,001 of 69,017 words). In the 105
-replies followed by a reading note, the skim was 48% (23,454 of 48,579 words), and after clicks
-the reader read 52% (25,366 words).
+was opened. Across 150 stretched replies in 41 working sessions under 0.6.0 (leaving out recorded
+product-test and release-film demo sessions), the skim was 49% of the full text (33,588 of 68,908
+words). In the 102 replies followed by a reading note, the skim was 49% (24,426 of 49,913 words),
+and after clicks the reader read 53% (26,468 words).
 
 **Depth** (`depth.ts`). Whether Claude stops writing stretches deep in a long session. It counts
 the replies of 150 `full` words or more (with every stretch open, so raw `{{short|long}}` markup
 does not push shorter stretched replies over the bar) that hold a stretch, by the context tokens
 their request read, and only where that request carried the guide: Claude Code 2.1.300 to 2.1.334
-record each request's system prompt in the transcript. Beside the pooled depth buckets, it prints
-the same buckets restricted to guided sessions that span under 100k to 200k+ tokens, removing
-cross-session task confounding. It prints counts only, so its output can go into an issue as it is.
+record each request's system prompt in the transcript. Beside the pooled depth buckets, it pairs
+each deep bucket against the same session's own under-100k rate (weighting each paired session
+equally) so cross-session baseline differences cancel out. It prints counts only, so its output can
+go into an issue as it is.
 
 **Live** (`live.ts`). Where Native measures the words of replies that hold a stretch, Live counts
 how often replies in real sessions go wrong, by the guide and the model that wrote them. For every
@@ -64,7 +67,7 @@ From the reading notes it counts the links the reader opened, both over all note
 sessions that recorded at least one click (separating interactive sessions from automated panes or
 surfaces where clicks never reach the plugin), and prints `skim / full` and `read / full` on the
 same noted-reply subset so opening stretches never shares a column with unstretched replies'
-denominator. Product-test sessions (`product test` in the system prompt) are left out automatically.
+denominator. Recorded product-test and release-film demo sessions are left out automatically.
 It prints counts only, and calls no model unless asked for the label rate: with `--labels <file> --judge <model>`, a judge says of each
 link in view whether its short form is a label, one that only names or announces its long form. A
 closing block's link is left out, as the guide asks for its short form in a bullet of its own. The
@@ -92,7 +95,7 @@ adopted on (Adopting a guide, below).
 node bench/replay.ts --per-project 20 ~/.claude/projects/<project>... > bench/out/replay.jsonl
 node bench/coverage.ts --per-project 5 > bench/out/coverage.jsonl
 node bench/native.ts ~/.claude/projects/<project>/<session>.jsonl > bench/out/native.jsonl
-node bench/report.ts
+node bench/report.ts   # or pass --replay, --coverage and --native explicitly ("none" to omit one)
 node bench/depth.ts ~/.claude/projects/*/*.jsonl
 bun bench/live.ts ~/.claude/projects/*/*.jsonl
 ```
@@ -109,8 +112,10 @@ answers two ways:
 - **Layout rules** (`rules.ts`): checks of the guide's bullets that the text alone can decide, using
   the plugin's own parser. For example: the long form keeps the short form's words, each list
   item stays visible with a stretch of its own, and each part of a plan or series a task asks for
-  is named before any click. Each rule names the bullet it checks. Rules call no
-  model and are worked out again whenever a report runs, so fixing a rule rescores every earlier run.
+  is named before any click. Each rule names the bullet it checks. Rule logic in `rules.ts` calls
+  no model and is worked out again whenever a report runs, against the task definitions frozen in
+  that run's `manifest.json` (editing a task's `items` or `series` in `tasks.ts` applies to new
+  runs).
 - **Grades** (`grading.ts`): a model judge, never told which guide wrote what, checks the skim and
   the full answer against each task's key. These grades are saved, since each one costs a call, with
   the judge's verdict on each link beside the count. The judge sees the task's question, when there
@@ -234,9 +239,12 @@ Read it with these in mind:
 - Without `--no-tools`, a reply that asks for a tool ends the request there and is not read; under a
   changed guide that happened roughly twice as often as under the session's own (`docs/BACKLOG.md`,
   `closing-gist-kept`). Passing `--no-tools` (after `verify --no-tools`) sets
-  `tool_choice: {"type":"none"}` while keeping the recorded `tools` definitions intact, eliminating
-  tool-call censoring. `grade` then scores every text reply for judged labels and blind-reader
-  `must-know` skim coverage against points extracted from the recorded reply.
+  `tool_choice: {"type":"none"}` while keeping the recorded `tools` definitions intact, stopping
+  `tool_use` exits; at `xhigh` effort a turn can still exit `0` with thinking tokens and empty text
+  (counted separately as `replied with no text` and preserved across resumes rather than
+  overwritten). `grade` checks the judge on six controls first, then scores every text reply for
+  judged labels and blind-reader `must-know` skim coverage against points extracted from the
+  recorded reply.
 - It measures one request with everything earlier in the session kept as it was, not what a guide
   does over a session.
 - The case file names your transcripts and the replies hold your sessions' text. Keep the run under
@@ -288,11 +296,14 @@ guide replaces the plugin's when it does better there. Three steps:
    same `--guide` names and the same judge.
 
 The candidate is adopted when, on a model with at least `--min-sessions` sessions per guide
-(default 30), the whole 95% interval of the target rate's difference lies below zero (`high < 0`),
-and every other powered rate's upper 95% bound lies at or below `+<margin>` points (`high <= margin`,
-default `+5` points — testing non-inferiority rather than waiting for `low > 0` proved harm, which
-lets noisy or zero-baseline regressions slip through). Otherwise the plugin's guide stays. Either
-way, clear the setting.
+(default 30) and saved label verdicts for every eligible link when `--labels` is used, the whole
+95% interval of the target rate's difference lies below zero (`high < 0`), and every other powered
+rate's upper 95% bound lies at or below `+<margin>` points (`high <= margin`, default `+5` points —
+testing non-inferiority rather than waiting for `low > 0` proved harm, and bounding zero-failure
+candidate rates with the exact 95% zero-event session bound `1 - 0.05^(1/n)`, which needs at least
+59 sessions to rule out `+5` points). Rare rates below `--min-sessions` fail if their observed
+difference exceeds `+<margin>` points and are otherwise named explicitly on the verdict line.
+Otherwise the plugin's guide stays. Either way, clear the setting.
 
 Read the count once, at the number of sessions fixed in step 2: an interval read again and again
 until it clears zero will clear it by chance. The interval is taken over sessions, because a

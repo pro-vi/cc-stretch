@@ -1,13 +1,20 @@
-// Turns bench/out/*.jsonl into bench/results.md: aggregate numbers only, no reply text.
-// Recomputes skim and full word counts from saved rewrite text with measure.ts so parser or word-count
-// fixes apply automatically, and reports session counts plus session-clustered 95% intervals.
-//   node bench/report.ts [--replay <file>] [--coverage <file>] [--native <file>] [--out-md <file>] [--out-csv <file>]
+// Turns bench/out/*.jsonl into bench/results.md and bench/results.csv: aggregate and per-reply counts
+// only, no reply text. Recomputes skim and full word counts from saved rewrite text with measure.ts
+// (keeping original and recall as stored in the replay file unless refreshed from transcripts), and
+// reports session counts plus session-clustered 95% intervals.
+//   node bench/report.ts [--replay <file> --coverage <file|none> --native <file|none>] [--out-md <file>] [--out-csv <file>]
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { measure } from './measure.ts'
 
 type Row = { source: 'native' | 'replay'; project?: string; session?: string; turn?: number; original?: number; skim: number; full: number; read?: number; rewritten?: boolean; recall?: number; text?: string }
-type Graded = { project: string; session?: string; version: 'skim' | 'original'; points: number; yes: number; partly: number; verdicts?: string[] }
+type Graded = { project: string; session?: string; turn?: number; version: 'skim' | 'original'; points: number; yes: number; partly: number; verdicts?: string[] }
+
+const fail = (message: string): never => {
+  console.error(message)
+  process.exit(1)
+}
 
 const { values } = parseArgs({
   options: {
@@ -18,15 +25,29 @@ const { values } = parseArgs({
     'out-csv': { type: 'string' },
   },
 })
+const REPO = new URL('..', import.meta.url).pathname
 const OUT = new URL('./out/', import.meta.url).pathname
+const anyExplicit = values.replay !== undefined || values.coverage !== undefined || values.native !== undefined
+if (anyExplicit && (values.replay === undefined || values.coverage === undefined || values.native === undefined)) {
+  fail('When overriding inputs, pass all three of --replay, --coverage, and --native (use "none" to omit --coverage or --native) so runs from different eras are never mixed.')
+}
+
 const replayFile = values.replay ?? `${OUT}replay.jsonl`
 const coverageFile = values.coverage ?? `${OUT}coverage.jsonl`
 const nativeFile = values.native ?? `${OUT}native.jsonl`
 const outMd = values['out-md'] ?? new URL('./results.md', import.meta.url).pathname
 const outCsv = values['out-csv'] ?? new URL('./results.csv', import.meta.url).pathname
 
+if (!existsSync(replayFile)) fail(`Replay input not found: ${replayFile}`)
+if (values.coverage !== undefined && values.coverage !== 'none' && !existsSync(coverageFile)) {
+  fail(`Coverage input not found: ${coverageFile}`)
+}
+if (values.native !== undefined && values.native !== 'none' && !existsSync(nativeFile)) {
+  fail(`Native input not found: ${nativeFile}`)
+}
+
 const readRows = (file: string): Row[] =>
-  existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Row) : []
+  file !== 'none' && existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Row) : []
 
 // Recompute skim and full from saved text when present so parser or word-count fixes apply.
 const recompute = (row: Row): Row => {
@@ -39,10 +60,32 @@ const replay = readRows(replayFile).filter(r => r.source === 'replay').map(recom
 const native = readRows(nativeFile).filter(r => r.source === 'native').map(recompute)
 const rewritten = replay.filter(r => r.rewritten)
 const noted = native.filter(r => r.read !== undefined)
-// With nothing measured, stop before the tracked results.md and results.csv are written over.
-if (replay.length + native.length === 0) {
-  console.error('No measurements in bench/out/. Write some with bench/replay.ts or bench/native.ts first; bench/README.md has the commands.')
-  process.exit(1)
+// Refuse empty replay inputs so tracked results.md and results.csv are never overwritten with empty sections.
+if (replay.length === 0) {
+  fail(`No replay rows in ${replayFile}. Write some with bench/replay.ts first; bench/README.md has the commands.`)
+}
+if (values.native !== undefined && values.native !== 'none' && native.length === 0) {
+  fail(`No native rows in ${nativeFile}. Pass --native none to omit the Native section.`)
+}
+
+const graded: Graded[] = coverageFile !== 'none' && existsSync(coverageFile)
+  ? readFileSync(coverageFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Graded)
+  : []
+if (values.coverage !== undefined && values.coverage !== 'none' && graded.length === 0) {
+  fail(`No coverage rows in ${coverageFile}. Pass --coverage none to omit the Coverage section.`)
+}
+if (graded.length > 0) {
+  const replaySlots = new Set(replay.map(r => `${r.project ?? ''}#${(r.session ?? '').slice(0, 8)}#${r.turn ?? -1}`))
+  const fullReplaySlots = new Set(replay.map(r => `${r.project ?? ''}#${r.session ?? ''}#${r.turn ?? -1}`))
+  const unmatched = graded.filter(g => {
+    if (g.turn === undefined) return false
+    const fullKey = `${g.project}#${g.session ?? ''}#${g.turn}`
+    const shortKey = `${g.project}#${(g.session ?? '').slice(0, 8)}#${g.turn}`
+    return !fullReplaySlots.has(fullKey) && !replaySlots.has(shortKey)
+  })
+  if (unmatched.length > 0) {
+    fail(`Coverage input ${coverageFile} names ${unmatched.length} row(s) absent from ${replayFile} (first: ${unmatched[0]?.project}#${unmatched[0]?.session ?? ''}#${unmatched[0]?.turn ?? ''}).`)
+  }
 }
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
@@ -52,6 +95,7 @@ const median = (xs: number[]) => {
   return s.length === 0 ? NaN : s.length % 2 ? at((s.length - 1) / 2) : (at(s.length / 2 - 1) + at(s.length / 2)) / 2
 }
 const pct = (x: number) => `${Math.round(x * 100)}%`
+const credit = (v: string) => (v === 'yes' ? 1 : v === 'partly' ? 0.5 : 0)
 
 function seeded(seed: number): () => number {
   let state = seed
@@ -63,14 +107,17 @@ function seeded(seed: number): () => number {
   }
 }
 
-/** Session-clustered 95% bootstrap interval for `sum(part) / sum(whole)` over sessions. */
+/** Session-clustered 95% bootstrap interval for `sum(part) / sum(whole)` over sorted session keys. */
 function sessionInterval(items: { sessionKey: string; part: number; whole: number }[], draws = 10_000): string {
   const bySession = new Map<string, { part: number; whole: number }>()
   for (const item of items) {
     const cur = bySession.get(item.sessionKey) ?? { part: 0, whole: 0 }
     bySession.set(item.sessionKey, { part: cur.part + item.part, whole: cur.whole + item.whole })
   }
-  const sessions = [...bySession.values()].filter(s => s.whole > 0)
+  const sessions = [...bySession.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, s]) => s)
+    .filter(s => s.whole > 0)
   if (sessions.length < 2) return 'n/a (1 session)'
   const rand = seeded(1)
   const found = Array.from({ length: draws }, () => {
@@ -96,8 +143,17 @@ const projectName = (dir = '') => {
   return letters.get(dir) ?? dir
 }
 
+const displayArg = (file: string) => {
+  if (file === 'none') return 'none'
+  const rel = relative(REPO, resolve(file))
+  return rel.startsWith('..') ? file : rel
+}
+const generatedCmd = anyExplicit
+  ? `node bench/report.ts --replay ${displayArg(replayFile)} --coverage ${displayArg(coverageFile)} --native ${displayArg(nativeFile)}`
+  : 'node bench/report.ts'
+
 const lines: string[] = ['# cc-stretch benchmark results', '']
-lines.push('Generated by `node bench/report.ts`. **skim**: a reply with every stretch closed. **full**: every stretch open. **read**: only the stretches the reader opened.', '')
+lines.push(`Generated by \`${generatedCmd}\`. **skim**: a reply with every stretch closed. **full**: every stretch open. **read**: only the stretches the reader opened.`, '')
 if (replay.length > 0) {
   const projects = [...new Set(replay.map(r => r.project))]
   lines.push('## Replay: real replies from greenfield coding sessions, rewritten with the cc-stretch guide', '')
@@ -105,22 +161,19 @@ if (replay.length > 0) {
   lines.push('| project | sessions | replies | rewritten | original words | skim words | skim / original | 95% session CI | median per reply | full / original |', '|---|---|---|---|---|---|---|---|---|---|')
   for (const p of [...projects, undefined]) {
     const set = p === undefined ? replay : replay.filter(r => r.project === p)
-    const sessionCount = new Set(set.map(r => `${r.project ?? ''}#${r.session ?? ''}`)).size
+    const sessionKeyOf = (r: Row) => `${projectName(r.project)}#${(r.session ?? '').slice(0, 8)}`
+    const sessionCount = new Set(set.map(sessionKeyOf)).size
     const original = sum(set.map(r => r.original ?? r.full))
-    const ci = sessionInterval(set.map(r => ({ sessionKey: `${r.project ?? ''}#${r.session ?? ''}`, part: r.skim, whole: r.original ?? r.full })))
+    const ci = sessionInterval(set.map(r => ({ sessionKey: sessionKeyOf(r), part: r.skim, whole: r.original ?? r.full })))
     lines.push(`| ${p === undefined ? '**all**' : projectName(p)} | ${sessionCount} | ${set.length} | ${set.filter(r => r.rewritten).length} | ${original} | ${sum(set.map(r => r.skim))} | **${pct(sum(set.map(r => r.skim)) / original)}** | ${ci} | ${pct(median(set.map(r => r.skim / (r.original ?? r.full))))} | ${pct(sum(set.map(r => r.full)) / original)} |`)
   }
   lines.push('')
-  if (rewritten.length > 0) lines.push(`Fidelity of the ${rewritten.length} rewrites: with every stretch open, the text kept a mean ${pct(sum(rewritten.map(r => r.recall ?? 0)) / rewritten.length)} of the original's content words, numbers and short negations (lowest ${pct(Math.min(...rewritten.map(r => r.recall ?? 0)))}). Full words exceed original words where rewrites coin a new short-form summary sentence (such as a status-block gist) and preserve it inside the long form. Replies under 40 words need no stretches by the guide's own rule and were counted as written.`, '')
+  if (rewritten.length > 0) lines.push(`Fidelity of the ${rewritten.length} rewrites: with every stretch open, the text kept a mean ${pct(sum(rewritten.map(r => r.recall ?? 0)) / rewritten.length)} of the original's content words, CJK characters, and ordered numbers and negations (lowest ${pct(Math.min(...rewritten.map(r => r.recall ?? 0)))}). Full words exceed original words where rewrites coin a new short-form summary sentence (such as a status-block gist) and preserve it inside the long form. Replies under 40 words need no stretches by the guide's own rule and were counted as written.`, '')
 }
-const graded: Graded[] = existsSync(coverageFile)
-  ? readFileSync(coverageFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Graded)
-  : []
 if (graded.length > 0) {
   const replies = graded.length / 2
   lines.push('## Coverage: does the skim still carry the answer?', '')
   lines.push(`For ${replies} of the replayed replies, must-know points (at most eight, most important first) were extracted from the original reply and its user prompt without seeing any rewrite. Two blind readers each saw only one version (skim or original) and noted every main answer, decision, action and result; an independent checker graded each reader's notes separately against the frozen point list.`, '')
-  const credit = (v: string) => (v === 'yes' ? 1 : v === 'partly' ? 0.5 : 0)
   lines.push('| reader saw | must-know points | caught | partly | missed | coverage, all points | coverage, top three |', '|---|---|---|---|---|---|---|')
   for (const version of ['skim', 'original'] as const) {
     const set = graded.filter(g => g.version === version)
@@ -132,15 +185,32 @@ if (graded.length > 0) {
 }
 
 if (native.length > 0) {
-  const nativeSessions = new Set(native.map(r => r.session ?? '')).size
+  const nativeSessions = new Set(native.map(r => (r.session ?? '').slice(0, 8))).size
   lines.push('## Native: replies written with cc-stretch on, and what the reader opened', '')
   lines.push(`${native.length} stretched replies across ${nativeSessions} ${nativeSessions === 1 ? 'session' : 'sessions'}: skim ${sum(native.map(r => r.skim))} of ${sum(native.map(r => r.full))} full words (${pct(sum(native.map(r => r.skim)) / sum(native.map(r => r.full)))}).`)
   if (noted.length > 0) lines.push(`${noted.length} of them came with a reading note: skim ${sum(noted.map(r => r.skim))} words (${pct(sum(noted.map(r => r.skim)) / sum(noted.map(r => r.full)))}), and with opened stretches ${sum(noted.map(r => r.read ?? 0))} of ${sum(noted.map(r => r.full))} full words (${pct(sum(noted.map(r => r.read ?? 0)) / sum(noted.map(r => r.full)))}).`)
   lines.push('')
 }
 writeFileSync(outMd, `${lines.join('\n')}\n`)
-// One row per replayed reply, counts only, so anyone can recompute the table above.
-const csv = ['project,session,reply,original_words,skim_words,full_words,content_recall',
-  ...replay.map(r => [projectName(r.project), (r.session ?? '').slice(0, 8), r.turn, r.original ?? r.full, r.skim, r.full, (r.recall ?? 1).toFixed(3)].join(','))]
+// Count-only rows for every section in results.md (replay, coverage, native), with no reply or point text,
+// so every published figure in results.md can be recomputed directly from results.csv.
+const csv = [
+  'section,project,session,reply,rewritten,original_words,skim_words,full_words,read_words,content_recall,reader_saw,points,caught,partly,top3_points,top3_credit',
+  ...replay.map(r => [
+    'replay', projectName(r.project), (r.session ?? '').slice(0, 8), r.turn ?? '', Boolean(r.rewritten),
+    r.original ?? r.full, r.skim, r.full, '', (r.recall ?? 1).toFixed(3), '', '', '', '', '', '',
+  ].join(',')),
+  ...graded.map(g => {
+    const top = (g.verdicts ?? []).slice(0, 3)
+    return [
+      'coverage', projectName(g.project), (g.session ?? '').slice(0, 8), g.turn ?? '', '',
+      '', '', '', '', '', g.version, g.points, g.yes, g.partly, top.length, sum(top.map(credit)),
+    ].join(',')
+  }),
+  ...native.map(r => [
+    'native', '', (r.session ?? '').slice(0, 8), r.turn ?? '', '',
+    '', r.skim, r.full, r.read ?? '', '', '', '', '', '', '', '',
+  ].join(',')),
+]
 writeFileSync(outCsv, `${csv.join('\n')}\n`)
 console.log(lines.join('\n'))

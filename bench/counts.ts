@@ -5,7 +5,8 @@
 import { isOpenable, parse, stretches } from '../hooks/parse.ts'
 import type { Stretch } from '../hooks/parse.ts'
 import type { Label } from './grading.ts'
-import { draw, LONG_WORDS, measure, MIN_WORDS as SHORT_WORDS } from './measure.ts'
+import { draw, isRecordedProductSession, LONG_WORDS, measure, MIN_WORDS as SHORT_WORDS } from './measure.ts'
+export { isRecordedProductSession }
 import type { Measure } from './measure.ts'
 import { dropsWords, hiddenIn, isRuleId, RULES, verdictsOf } from './rules.ts'
 import type { Hidden, RuleId } from './rules.ts'
@@ -290,15 +291,4 @@ export function guideIn(system: string, named: ReadonlyMap<string, string>, head
     if (text.length > (best?.length ?? 0) && system.includes(text)) best = { name, length: text.length }
   }
   return best?.name ?? (system.includes(heading) ? 'unnamed' : undefined)
-}
-
-/**
- * Whether any system prompt in `systems` marks an automated E2E check (`recorded product test` in
- * `film/e2e/`) or release-film take (`recorded product demo` in `film/`), rather than a working session.
- */
-export function isRecordedProductSession(systems: Iterable<string>): boolean {
-  for (const system of systems) {
-    if (/This session is a recorded product (?:test|demo)\b/.test(system) || system.includes('product test')) return true
-  }
-  return false
 }

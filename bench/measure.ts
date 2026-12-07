@@ -60,6 +60,17 @@ export function isRefusal(text: string): boolean {
   return words(text) < MIN_WORDS && /stopped by a safety classifier|safeguards flagged this message/i.test(text)
 }
 
+/**
+ * Whether any system prompt in `systems` marks an automated E2E check (`recorded product test` in
+ * `film/e2e/`) or release-film take (`recorded product demo` in `film/`), rather than a working session.
+ */
+export function isRecordedProductSession(systems: Iterable<string>): boolean {
+  for (const system of systems) {
+    if (/This session is a recorded product (?:test|demo)\b/.test(system) || system.includes('product test')) return true
+  }
+  return false
+}
+
 const UNSPACED_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}]/u
 const CJK_NEGATION = /[不没無未非勿莫]/u
 const SEGMENTED_SCRIPT = /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u

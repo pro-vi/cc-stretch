@@ -16,6 +16,10 @@ const AB = new URL('../ab.ts', import.meta.url).pathname
 const LIVE = new URL('../live.ts', import.meta.url).pathname
 const DEPTH = new URL('../depth.ts', import.meta.url).pathname
 const RESEND = new URL('../resend.ts', import.meta.url).pathname
+const REPLAY = new URL('../replay.ts', import.meta.url).pathname
+const COVERAGE = new URL('../coverage.ts', import.meta.url).pathname
+const NATIVE = new URL('../native.ts', import.meta.url).pathname
+const REPORT = new URL('../report.ts', import.meta.url).pathname
 const scratch = mkdtempSync(join(tmpdir(), 'cc-stretch-bench-check-'))
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -453,13 +457,18 @@ depthSession('never-stretched', [
   { text: LONG, tokens: 50_000 },
   ...Array.from({ length: 10 }, () => ({ text: LONG, tokens: 450_000 })),
 ])
-const depthOut = bench([join(depthDir, 'always-stretched.jsonl'), join(depthDir, 'never-stretched.jsonl')], {}, DEPTH)
+const depthOut = spawnSync('node', [DEPTH, join(depthDir, 'always-stretched.jsonl'), join(depthDir, 'never-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl')], { encoding: 'utf8' })
+const nativeNodeOut = spawnSync('node', [NATIVE, join(depthDir, 'always-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl')], { encoding: 'utf8' })
 check(
-  'depth.ts pairs deep buckets against each session\'s own under-100k rate instead of pooling across confounded sessions',
+  'depth.ts and native.ts run under node, exclude demo sessions, and pair deep buckets within each session',
   depthOut.status === 0 &&
-    depthOut.output.includes('200k to 400k: 1 sessions, under 100k 100% -> 200k to 400k 100% (mean within-session change 0 pts)') &&
-    depthOut.output.includes('400k and over: 1 sessions, under 100k 0% -> 400k and over 0% (mean within-session change 0 pts)'),
-  depthOut.output,
+    depthOut.stdout.includes('1 recorded test or demo sessions left out') &&
+    depthOut.stdout.includes('200k to 400k: 1 sessions, under 100k 100% -> 200k to 400k 100% (mean within-session change 0 pts)') &&
+    depthOut.stdout.includes('400k and over: 1 sessions, under 100k 0% -> 400k and over 0% (mean within-session change 0 pts)') &&
+    nativeNodeOut.status === 0 &&
+    nativeNodeOut.stdout.trim().split('\n').length === 11 &&
+    !nativeNodeOut.stdout.includes('demo-in-window'),
+  `${depthOut.stdout}\n${depthOut.stderr}\n${nativeNodeOut.stdout}\n${nativeNodeOut.stderr}`,
 )
 
 // Requests sent again: transcripts written here as Claude Code 2.1.325 records its requests, each
@@ -672,6 +681,144 @@ check(
     readFileSync(join(mtCompare, 'answers.jsonl'), 'utf8').includes('(with prior turns)') &&
     readFileSync(join(mtCompare, 'comparison.html'), 'utf8').includes('Stretchtext: no click on a stretch'),
   `${mtRun.output}\n${mtHtml.output}`,
+)
+
+// Streaming flush and input/CSV contract across replay.ts, coverage.ts, and report.ts.
+const streamProjects = join(scratch, 'stream-projects')
+const streamProjA = join(streamProjects, 'proj-a')
+mkdirSync(streamProjA, { recursive: true })
+writeFileSync(
+  join(streamProjA, 'sess1.jsonl'),
+  [
+    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'First?' } }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `${plain} ${plain} now.` }] } }),
+    JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Second?' } }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `${plain} ${plain} yet.` }] } }),
+  ].join('\n') + '\n',
+)
+const streamSlotsFile = join(scratch, 'stream-slots.jsonl')
+writeFileSync(
+  streamSlotsFile,
+  [
+    JSON.stringify({ project: 'proj-a', session: 'sess1', turn: 0 }),
+    JSON.stringify({ project: 'proj-a', session: 'sess1', turn: 1 }),
+  ].join('\n') + '\n',
+)
+function runKilledAfterMs(script: string, args: string[], env: Record<string, string>, killMs: number) {
+  const res = spawnSync('node', [script, ...args], {
+    encoding: 'utf8',
+    timeout: killMs,
+    killSignal: 'SIGINT',
+    env: { ...process.env, ...env, PATH: `${STUB}:${process.env.PATH ?? ''}` },
+  })
+  return { stdout: res.stdout ?? '', stderr: res.stderr ?? '' }
+}
+const killedReplay = runKilledAfterMs(
+  REPLAY,
+  ['--slots', streamSlotsFile, '--projects-root', streamProjects, '--concurrency', '2'],
+  { STUB_DELAY_MATCH: '\\byet\\.' },
+  600,
+)
+check(
+  'replay.ts flushes completed slots to stdout before later slow slots finish (surviving Ctrl-C)',
+  killedReplay.stdout.trim().split('\n').filter(Boolean).length === 1 && killedReplay.stdout.includes('"turn":0'),
+  `${killedReplay.stdout}\n${killedReplay.stderr}`,
+)
+
+const fullReplayRun = spawnSync(
+  'node',
+  [REPLAY, '--slots', streamSlotsFile, '--projects-root', streamProjects, '--concurrency', '2'],
+  { encoding: 'utf8', env: { ...process.env, PATH: `${STUB}:${process.env.PATH ?? ''}` } },
+)
+const fullReplayFile = join(scratch, 'full-replay.jsonl')
+writeFileSync(fullReplayFile, fullReplayRun.stdout)
+
+// coverage.ts upfront checks: unwritable --points-out, missing --slots, and missing --points-in keys fail with exit 1.
+const badPointsOut = spawnSync(
+  'node',
+  [COVERAGE, '--replay', fullReplayFile, '--slots', streamSlotsFile, '--projects-root', streamProjects, '--points-out', join(scratch, 'no-such-dir', 'pts.jsonl')],
+  { encoding: 'utf8', env: { ...process.env, PATH: `${STUB}:${process.env.PATH ?? ''}` } },
+)
+const missingSlotFile = join(scratch, 'missing-slots.jsonl')
+writeFileSync(missingSlotFile, `${JSON.stringify({ project: 'proj-a', session: 'sess1', turn: 99 })}\n`)
+const missingSlotCov = spawnSync(
+  'node',
+  [COVERAGE, '--replay', fullReplayFile, '--slots', missingSlotFile, '--projects-root', streamProjects],
+  { encoding: 'utf8', env: { ...process.env, PATH: `${STUB}:${process.env.PATH ?? ''}` } },
+)
+const partialPointsIn = join(scratch, 'partial-pts.jsonl')
+writeFileSync(partialPointsIn, `${JSON.stringify({ key: 'proj-a#sess1#0', points: ['Memory is fast.'] })}\n`)
+const missingPointsCov = spawnSync(
+  'node',
+  [COVERAGE, '--replay', fullReplayFile, '--slots', streamSlotsFile, '--points-in', partialPointsIn, '--projects-root', streamProjects],
+  { encoding: 'utf8', env: { ...process.env, PATH: `${STUB}:${process.env.PATH ?? ''}` } },
+)
+const streamPtsOut = join(scratch, 'stream-pts-out.jsonl')
+const killedCoverage = runKilledAfterMs(
+  COVERAGE,
+  ['--replay', fullReplayFile, '--slots', streamSlotsFile, '--projects-root', streamProjects, '--points-out', streamPtsOut, '--concurrency', '2'],
+  { STUB_DELAY_MATCH: '\\byet\\.' },
+  900,
+)
+check(
+  'coverage.ts fails upfront on bad --points-out, missing --slots, or missing --points-in keys, and flushes completed pairs before Ctrl-C',
+  badPointsOut.status !== 0 &&
+    missingSlotCov.status === 1 &&
+    missingPointsCov.status === 1 &&
+    killedCoverage.stdout.trim().split('\n').filter(Boolean).length === 2 &&
+    existsSync(streamPtsOut) && readFileSync(streamPtsOut, 'utf8').includes('proj-a#sess1#0'),
+  `badPointsOut=${badPointsOut.status}\nmissingSlot=${missingSlotCov.stderr}\nmissingPoints=${missingPointsCov.stderr}\nkilledCov=${killedCoverage.stdout}`,
+)
+
+// report.ts input validation, provenance line, and complete CSV recomputability across Replay, Coverage, and Native.
+const fullCovRun = spawnSync(
+  'node',
+  [COVERAGE, '--replay', fullReplayFile, '--slots', streamSlotsFile, '--projects-root', streamProjects],
+  { encoding: 'utf8', env: { ...process.env, PATH: `${STUB}:${process.env.PATH ?? ''}` } },
+)
+const fullCovFile = join(scratch, 'full-cov.jsonl')
+writeFileSync(fullCovFile, fullCovRun.stdout)
+const nativeSampleFile = join(scratch, 'native-sample.jsonl')
+writeFileSync(
+  nativeSampleFile,
+  [
+    JSON.stringify({ source: 'native', session: 'nativesess1', turn: 0, skim: 20, full: 50, read: 30, hasNote: true }),
+    JSON.stringify({ source: 'native', session: 'nativesess2', turn: 1, skim: 30, full: 50, hasNote: false }),
+  ].join('\n') + '\n',
+)
+const outMdPath = join(scratch, 'results-test.md')
+const outCsvPath = join(scratch, 'results-test.csv')
+const partialOverrideReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
+const missingCovReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--coverage', join(scratch, 'missing.jsonl'), '--native', nativeSampleFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
+const mismatchedCovFile = join(scratch, 'mismatched-cov.jsonl')
+writeFileSync(
+  mismatchedCovFile,
+  [
+    JSON.stringify({ project: 'other-proj', session: 's', turn: 0, version: 'skim', points: 2, yes: 2, partly: 0, verdicts: ['yes', 'yes'] }),
+    JSON.stringify({ project: 'other-proj', session: 's', turn: 0, version: 'original', points: 2, yes: 2, partly: 0, verdicts: ['yes', 'yes'] }),
+  ].join('\n') + '\n',
+)
+const mismatchedCovReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--coverage', mismatchedCovFile, '--native', nativeSampleFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
+const validReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--coverage', fullCovFile, '--native', nativeSampleFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
+const csvLines = existsSync(outCsvPath) ? readFileSync(outCsvPath, 'utf8').trim().split('\n') : []
+const csvParsed = csvLines.slice(1).map(l => l.split(','))
+const csvCovSkim = csvParsed.filter(cols => cols[0] === 'coverage' && cols[10] === 'skim')
+const csvNative = csvParsed.filter(cols => cols[0] === 'native')
+const csvNativeNoted = csvNative.filter(cols => cols[8] !== '')
+check(
+  'report.ts refuses partial flag overrides, missing files, and coverage slot mismatches, names its input flags, and writes recomputable replay/coverage/native rows to CSV',
+  partialOverrideReport.status === 1 &&
+    missingCovReport.status === 1 &&
+    mismatchedCovReport.status === 1 &&
+    validReport.status === 0 &&
+    readFileSync(outMdPath, 'utf8').includes('--replay') &&
+    csvParsed.filter(cols => cols[0] === 'replay').length === 2 &&
+    csvCovSkim.length === 2 &&
+    csvNative.reduce((a, cols) => a + Number(cols[6]), 0) === 50 &&
+    csvNativeNoted.reduce((a, cols) => a + Number(cols[8]), 0) === 30 &&
+    readFileSync(outMdPath, 'utf8').includes('skim 50 of 100 full words (50%)') &&
+    readFileSync(outMdPath, 'utf8').includes('with opened stretches 30 of 50 full words (60%)'),
+  `partial=${partialOverrideReport.stderr}\nmissing=${missingCovReport.stderr}\nmismatch=${mismatchedCovReport.stderr}\nvalid=${validReport.stderr}\ncsv=${csvLines.join('\n')}`,
 )
 
 console.log(failed === 0 ? `all cases hold (scratch: ${scratch})` : `${failed} cases failed (scratch: ${scratch})`)

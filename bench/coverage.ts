@@ -5,7 +5,7 @@
 // frozen point list without seeing the original reply or the other reader's notes.
 //   node bench/coverage.ts [--per-project 5] [--replay bench/out/replay.jsonl] [--reader opus] [--judge opus] > bench/out/coverage.jsonl
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -13,6 +13,7 @@ import { CHECK, claudeArgs, POINTS, pointsOf, READ, readChecks, readPoints, resu
 import type { Grade } from './grading.ts'
 import { isRefusal, recall, render, VALID_RECALL } from './measure.ts'
 import { turnsOf } from './transcripts.ts'
+import type { Turn } from './transcripts.ts'
 
 const MAX_FAILURES = 8
 const { values } = parseArgs({
@@ -109,6 +110,12 @@ if (slotsFile !== undefined) {
     return true
   })
   const byKey = new Map(replayed.map(r => [slotKey(r), r]))
+  const missingInReplay = wanted.filter(s => !byKey.has(slotKey(s))).map(slotKey)
+  if (missingInReplay.length > 0) {
+    console.error(`--slots ${slotsFile}: ${missingInReplay.length} slot(s) missing from ${replayPath}: ${missingInReplay.join(', ')}`)
+    rmSync(BLANK, { recursive: true, force: true })
+    process.exit(1)
+  }
   sample = wanted.flatMap(s => byKey.get(slotKey(s)) ?? [])
 } else {
   const byProject = new Map<string, Replayed[]>()
@@ -135,10 +142,62 @@ if (pointsInFile !== undefined) {
     if (typeof key !== 'string' || key.trim() === '') throw new Error('--points-in row wants a non-empty string key')
     savedPoints.set(key, pointsOf(Reflect.get(raw, 'points')))
   }
+  const missingPoints = sample.map(slotKey).filter(k => !savedPoints.has(k))
+  if (missingPoints.length > 0) {
+    console.error(`--points-in ${pointsInFile} is missing ${missingPoints.length} sampled slot(s): ${missingPoints.join(', ')}`)
+    rmSync(BLANK, { recursive: true, force: true })
+    process.exit(1)
+  }
 }
 
-const extractedPoints: { key: string; points: string[] }[] = []
+// In --slots mode, verify every transcript turn and content-recall check upfront before any model call.
+const turnCache = new Map<string, Turn[]>()
+const readTurn = (r: Replayed): Turn | undefined => {
+  const file = `${projectsRoot}/${r.project}/${r.session}.jsonl`
+  let list = turnCache.get(file)
+  if (list === undefined) {
+    list = turnsOf(file)
+    turnCache.set(file, list)
+  }
+  return list.find(t => t.index === r.turn)
+}
+if (slotsFile !== undefined) {
+  const unresolvable: string[] = []
+  for (const r of sample) {
+    try {
+      const turn = readTurn(r)
+      if (turn === undefined || r.text === undefined || recall(render(turn.reply, 'all'), render(r.text, 'all')) < VALID_RECALL) {
+        unresolvable.push(slotKey(r))
+      }
+    } catch {
+      unresolvable.push(slotKey(r))
+    }
+  }
+  if (unresolvable.length > 0) {
+    console.error(`--slots ${slotsFile}: ${unresolvable.length} slot(s) missing from transcripts or below recall ${VALID_RECALL}: ${unresolvable.join(', ')}`)
+    rmSync(BLANK, { recursive: true, force: true })
+    process.exit(1)
+  }
+}
+
+// Open --points-out upfront before any model call so an unwritable path fails immediately.
+if (pointsOutFile !== undefined) {
+  try {
+    writeFileSync(pointsOutFile, '')
+  } catch (error) {
+    rmSync(BLANK, { recursive: true, force: true })
+    throw error
+  }
+}
+
 const outputs: (string[] | undefined)[] = new Array(sample.length)
+let cursor = 0
+const flush = () => {
+  while (cursor < outputs.length && outputs[cursor] !== undefined) {
+    for (const line of outputs[cursor] ?? []) console.log(line)
+    cursor += 1
+  }
+}
 let next = 0
 let consecutiveFailures = 0
 try {
@@ -146,21 +205,41 @@ try {
     for (let i = next++; i < sample.length; i = next++) {
       if (consecutiveFailures >= MAX_FAILURES) break
       const r = sample[i]
-      if (r === undefined || r.text === undefined) continue
-      const turn = turnsOf(`${projectsRoot}/${r.project}/${r.session}.jsonl`).find(t => t.index === r.turn)
-      if (turn === undefined) continue
-      if (recall(turn.reply, render(r.text, 'all')) < VALID_RECALL) {
+      if (r === undefined || r.text === undefined) {
+        outputs[i] = []
+        flush()
+        continue
+      }
+      let turn: Turn | undefined
+      try {
+        turn = readTurn(r)
+      } catch (error) {
+        outputs[i] = []
+        flush()
+        console.error(`skipped ${r.session} #${r.turn}: ${(error as Error).message.split('\n')[0]}`)
+        continue
+      }
+      if (turn === undefined) {
+        outputs[i] = []
+        flush()
+        console.error(`skipped ${r.session} #${r.turn}: turn not found in transcript`)
+        continue
+      }
+      const plainOriginal = render(turn.reply, 'all')
+      if (recall(plainOriginal, render(r.text, 'all')) < VALID_RECALL) {
+        outputs[i] = []
+        flush()
         console.error(`skipped broken rewrite ${r.session} #${r.turn}: content recall below ${VALID_RECALL}`)
         continue
       }
       try {
         const key = slotKey(r)
-        const withQuestion = turn.prompt.trim() === '' ? turn.reply : `<question>\n${turn.prompt}\n</question>\n\n${turn.reply}`
+        const withQuestion = turn.prompt.trim() === '' ? plainOriginal : `<question>\n${turn.prompt}\n</question>\n\n${plainOriginal}`
         const points = savedPoints.get(key) ?? readPoints(await ask(judgeModel, POINTS(withQuestion)))
-        extractedPoints.push({ key, points })
+        if (pointsOutFile !== undefined) appendFileSync(pointsOutFile, `${JSON.stringify({ key, points })}\n`)
         const [skimNotes, originalNotes] = await Promise.all([
           ask(readerModel, READ(render(r.text, new Set()))),
-          ask(readerModel, READ(turn.reply)),
+          ask(readerModel, READ(plainOriginal)),
         ])
         // Checked independently without seeing the original reply or the other reader's notes, preventing contrast and rubric-anchoring bias.
         const [skimVerdicts, originalVerdicts] = await Promise.all([
@@ -174,9 +253,11 @@ try {
         ]
         consecutiveFailures = 0
       } catch (error) {
+        outputs[i] = []
         consecutiveFailures += 1
         console.error(`skipped ${r.session} #${r.turn}: ${(error as Error).message.split('\n')[0]}`)
       }
+      flush()
     }
   }))
   if (consecutiveFailures >= MAX_FAILURES) {
@@ -186,8 +267,4 @@ try {
 } finally {
   rmSync(BLANK, { recursive: true, force: true })
 }
-
-if (pointsOutFile !== undefined) {
-  writeFileSync(pointsOutFile, extractedPoints.map(p => `${JSON.stringify(p)}\n`).join(''))
-}
-for (const pair of outputs) if (pair !== undefined) for (const line of pair) console.log(line)
+flush()

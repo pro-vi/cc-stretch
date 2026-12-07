@@ -1,7 +1,6 @@
 // Measures replies written with cc-stretch on, and what the reader actually opened.
 //   node bench/native.ts <transcript.jsonl>... > bench/out/native.jsonl
-import { isRecordedProductSession } from './counts.ts'
-import { measure } from './measure.ts'
+import { isRecordedProductSession, measure } from './measure.ts'
 import { sessionOf } from './transcripts.ts'
 
 for (const path of process.argv.slice(2)) {

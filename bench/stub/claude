@@ -62,6 +62,9 @@ const count = tag => (new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`).exec(pro
 const verdicts = (n, word, garbled) => Array.from({ length: n }, () => (process.env.STUB_JUDGE === garbled ? 'maybe' : word))
 
 let answer
+if (process.env.STUB_DELAY_MATCH !== undefined && new RegExp(process.env.STUB_DELAY_MATCH).test(prompt)) {
+  await new Promise(resolve => setTimeout(resolve, 2000))
+}
 if (process.env.STUB_FAIL_MATCH !== undefined && new RegExp(process.env.STUB_FAIL_MATCH).test(prompt)) answer = undefined
 else if (process.env.STUB_SAFETY_MATCH !== undefined && new RegExp(process.env.STUB_SAFETY_MATCH).test(prompt)) {
   answer = 'My previous response to this was stopped by a safety classifier, so I cannot assist with that request.'

@@ -101,8 +101,11 @@ if (slotsFile !== undefined) {
       cache.set(file, turns)
     }
     const turn = turns.find(t => t.index === slot.turn)
-    if (turn === undefined) console.error(`missing turn ${slot.project} ${slot.session} #${slot.turn}`)
-    else planned.push({ project: slot.project, turn })
+    if (turn === undefined) {
+      console.error(`missing turn ${slot.project} ${slot.session} #${slot.turn}`)
+      process.exit(1)
+    }
+    planned.push({ project: slot.project, turn })
   }
 } else {
   for (const dir of dirs) {
@@ -123,8 +126,17 @@ if (slotsFile !== undefined) {
   }
 }
 
-// Output order matches the sampled order, not API completion order, so downstream slices never favour shorter replies.
+// Output order matches the sampled order, not API completion order, while flushing contiguous completed
+// slots immediately so Ctrl-C or an upstream failure preserves finished work.
 const outputs: (string | undefined)[] = new Array(planned.length)
+let cursor = 0
+const flush = () => {
+  while (cursor < outputs.length && outputs[cursor] !== undefined) {
+    const line = outputs[cursor]
+    if (line !== undefined && line !== '') console.log(line)
+    cursor += 1
+  }
+}
 let next = 0
 let consecutiveFailures = 0
 try {
@@ -132,13 +144,18 @@ try {
     for (let i = next++; i < planned.length; i = next++) {
       if (consecutiveFailures >= MAX_FAILURES) break
       const item = planned[i]
-      if (item === undefined) continue
+      if (item === undefined) {
+        outputs[i] = ''
+        flush()
+        continue
+      }
       const { project, turn } = item
       const plainOriginal = render(turn.reply, 'all')
       const original = words(plainOriginal)
       const row = { source: 'replay', project, session: turn.session, turn: turn.index, original }
       if (original < MIN_WORDS) {
         outputs[i] = JSON.stringify({ ...row, skim: original, full: original, rewritten: false, recall: 1 })
+        flush()
         continue
       }
       try {
@@ -147,9 +164,11 @@ try {
         outputs[i] = JSON.stringify({ ...row, ...m, rewritten: true, recall: recall(plainOriginal, render(text, 'all')), text })
         consecutiveFailures = 0
       } catch (error) {
+        outputs[i] = ''
         consecutiveFailures += 1
         console.error(`skipped ${project} ${turn.session} #${turn.index}: ${(error as Error).message.split('\n')[0]}`)
       }
+      flush()
     }
   }))
   if (consecutiveFailures >= MAX_FAILURES) {
@@ -159,5 +178,4 @@ try {
 } finally {
   rmSync(BLANK, { recursive: true, force: true })
 }
-
-for (const line of outputs) if (line !== undefined) console.log(line)
+flush()

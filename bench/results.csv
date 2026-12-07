@@ -1,70 +1,260 @@
-project,session,reply,original_words,skim_words,full_words,content_recall
-project A,5a754f8e,1,555,270,615,1.000
-project A,2872dd42,0,8,8,8,1.000
-project A,5a754f8e,17,520,141,600,1.000
-project A,5a754f8e,14,765,258,927,0.993
-project A,26e3945f,2,553,186,554,1.000
-project A,72d2362a,6,834,297,856,0.984
-project A,5a754f8e,6,722,309,729,1.000
-project A,5a754f8e,16,525,399,528,1.000
-project A,26e3945f,0,495,182,491,0.979
-project A,5a754f8e,12,1346,232,1095,0.977
-project A,5a754f8e,4,549,161,553,0.991
-project A,5a754f8e,18,692,424,696,1.000
-project A,72d2362a,0,704,264,693,0.978
-project A,26e3945f,3,889,209,1046,0.987
-project A,5a754f8e,13,660,228,703,0.974
-project A,72d2362a,8,219,58,219,1.000
-project A,5a754f8e,0,521,64,559,1.000
-project A,5a754f8e,9,862,544,857,0.991
-project A,5a754f8e,2,256,93,257,1.000
-project A,5a754f8e,10,955,220,986,1.000
-project B,ec9fc214,37,890,269,892,1.000
-project B,f5d0a3c7,0,821,122,875,0.982
-project B,0a893822,40,740,184,780,0.977
-project B,f5d0a3c7,2,439,109,470,0.984
-project B,f74b9303,0,768,230,780,0.977
-project B,ec9fc214,65,241,86,259,0.984
-project B,d4fb4d5b,10,331,197,331,1.000
-project B,0a893822,15,893,241,946,0.994
-project B,d4fb4d5b,13,315,75,327,0.995
-project B,ec9fc214,3,615,413,618,1.000
-project B,0a893822,29,770,140,877,0.993
-project B,f74b9303,25,146,80,146,1.000
-project B,ec9fc214,60,172,80,172,1.000
-project B,ec9fc214,43,311,56,311,1.000
-project B,0a893822,33,748,189,807,1.000
-project B,89c71fbf,19,953,65,954,1.000
-project B,89c71fbf,12,359,102,357,0.989
-project B,f74b9303,4,419,103,421,0.977
-project B,89c71fbf,6,392,186,392,1.000
-project B,0a893822,42,503,158,536,1.000
-project C,df3bd3ee,6,97,71,97,1.000
-project C,df3bd3ee,8,423,133,441,0.970
-project C,df3bd3ee,3,476,220,476,0.995
-project C,df3bd3ee,0,527,85,566,0.967
-project C,df3bd3ee,4,270,133,270,0.992
-project C,df3bd3ee,5,363,154,369,1.000
-project C,df3bd3ee,1,1630,85,1738,0.992
-project C,df3bd3ee,7,543,147,568,0.976
-project D,81310bf1,38,366,72,364,0.994
-project C,df3bd3ee,2,1470,68,1570,0.996
-project D,81310bf1,15,822,489,821,0.994
-project D,d97ad6b1,0,534,70,608,0.995
-project D,0628bc3e,22,418,51,424,1.000
-project D,bd6cc521,11,411,112,408,0.994
-project D,ae99d943,12,539,149,551,0.961
-project D,9b50bd28,4,634,79,656,0.993
-project D,bd6cc521,3,809,176,808,0.981
-project D,0628bc3e,30,689,113,785,0.988
-project D,0628bc3e,5,896,277,896,1.000
-project D,81310bf1,5,340,151,338,0.993
-project D,ae99d943,6,673,75,743,0.979
-project D,ae99d943,10,478,53,514,0.947
-project D,81310bf1,23,887,142,900,0.965
-project D,9b50bd28,5,691,293,691,1.000
-project D,ae99d943,2,1036,139,1042,1.000
-project D,7ddd69ab,3,222,72,222,1.000
-project D,0628bc3e,55,549,128,566,0.991
-project D,81310bf1,17,520,159,523,0.972
-project D,bd6cc521,8,517,197,538,0.995
+section,project,session,reply,rewritten,original_words,skim_words,full_words,read_words,content_recall,reader_saw,points,caught,partly,top3_points,top3_credit
+replay,project A,5a754f8e,1,true,555,270,615,,1.000,,,,,,
+replay,project A,2872dd42,0,false,8,8,8,,1.000,,,,,,
+replay,project A,5a754f8e,17,true,520,141,600,,1.000,,,,,,
+replay,project A,5a754f8e,14,true,765,258,927,,0.994,,,,,,
+replay,project A,26e3945f,2,true,553,186,554,,1.000,,,,,,
+replay,project A,72d2362a,6,true,834,297,856,,0.940,,,,,,
+replay,project A,5a754f8e,6,true,722,309,729,,0.989,,,,,,
+replay,project A,5a754f8e,16,true,525,399,528,,1.000,,,,,,
+replay,project A,26e3945f,0,true,495,182,491,,0.979,,,,,,
+replay,project A,5a754f8e,12,true,1346,232,1095,,0.914,,,,,,
+replay,project A,5a754f8e,4,true,549,161,553,,0.992,,,,,,
+replay,project A,5a754f8e,18,true,692,424,696,,1.000,,,,,,
+replay,project A,72d2362a,0,true,704,264,693,,0.980,,,,,,
+replay,project A,26e3945f,3,true,889,209,1046,,0.962,,,,,,
+replay,project A,5a754f8e,13,true,660,228,703,,0.972,,,,,,
+replay,project A,72d2362a,8,true,219,58,219,,1.000,,,,,,
+replay,project A,5a754f8e,0,true,521,64,559,,1.000,,,,,,
+replay,project A,5a754f8e,9,true,862,544,857,,0.991,,,,,,
+replay,project A,5a754f8e,2,true,256,93,257,,0.992,,,,,,
+replay,project A,5a754f8e,10,true,955,220,986,,1.000,,,,,,
+replay,project B,ec9fc214,37,true,890,269,892,,1.000,,,,,,
+replay,project B,f5d0a3c7,0,true,821,122,875,,0.982,,,,,,
+replay,project B,0a893822,40,true,740,184,780,,0.979,,,,,,
+replay,project B,f5d0a3c7,2,true,439,109,470,,0.985,,,,,,
+replay,project B,f74b9303,0,true,768,230,780,,0.979,,,,,,
+replay,project B,ec9fc214,65,true,241,86,259,,0.977,,,,,,
+replay,project B,d4fb4d5b,10,true,331,197,331,,1.000,,,,,,
+replay,project B,0a893822,15,true,893,241,946,,0.979,,,,,,
+replay,project B,d4fb4d5b,13,true,315,75,327,,0.995,,,,,,
+replay,project B,ec9fc214,3,true,615,413,618,,1.000,,,,,,
+replay,project B,0a893822,29,true,770,140,877,,0.966,,,,,,
+replay,project B,f74b9303,25,true,146,80,146,,1.000,,,,,,
+replay,project B,ec9fc214,60,true,172,80,172,,1.000,,,,,,
+replay,project B,ec9fc214,43,true,311,56,311,,1.000,,,,,,
+replay,project B,0a893822,33,true,748,189,807,,1.000,,,,,,
+replay,project B,89c71fbf,19,true,953,65,954,,1.000,,,,,,
+replay,project B,89c71fbf,12,true,359,102,357,,0.984,,,,,,
+replay,project B,f74b9303,4,true,419,103,421,,0.974,,,,,,
+replay,project B,89c71fbf,6,true,392,186,392,,1.000,,,,,,
+replay,project B,0a893822,42,true,503,158,536,,1.000,,,,,,
+replay,project C,df3bd3ee,6,true,97,71,97,,1.000,,,,,,
+replay,project C,df3bd3ee,8,true,423,133,441,,0.972,,,,,,
+replay,project C,df3bd3ee,3,true,476,220,476,,0.995,,,,,,
+replay,project C,df3bd3ee,0,true,527,85,566,,0.959,,,,,,
+replay,project C,df3bd3ee,4,true,270,133,270,,0.992,,,,,,
+replay,project C,df3bd3ee,5,true,363,154,369,,1.000,,,,,,
+replay,project C,df3bd3ee,1,true,1630,85,1738,,0.992,,,,,,
+replay,project C,df3bd3ee,7,true,543,147,568,,0.977,,,,,,
+replay,project D,81310bf1,38,true,366,72,364,,0.978,,,,,,
+replay,project C,df3bd3ee,2,true,1470,68,1570,,0.985,,,,,,
+replay,project D,81310bf1,15,true,822,489,821,,0.994,,,,,,
+replay,project D,d97ad6b1,0,true,534,70,608,,0.996,,,,,,
+replay,project D,0628bc3e,22,true,418,51,424,,1.000,,,,,,
+replay,project D,bd6cc521,11,true,411,112,408,,0.994,,,,,,
+replay,project D,ae99d943,12,true,539,149,551,,0.951,,,,,,
+replay,project D,9b50bd28,4,true,634,79,656,,0.983,,,,,,
+replay,project D,bd6cc521,3,true,809,176,808,,0.964,,,,,,
+replay,project D,0628bc3e,30,true,689,113,785,,0.976,,,,,,
+replay,project D,0628bc3e,5,true,896,277,896,,1.000,,,,,,
+replay,project D,81310bf1,5,true,340,151,338,,0.993,,,,,,
+replay,project D,ae99d943,6,true,673,75,743,,0.980,,,,,,
+replay,project D,ae99d943,10,true,478,53,514,,0.948,,,,,,
+replay,project D,81310bf1,23,true,887,142,900,,0.950,,,,,,
+replay,project D,9b50bd28,5,true,691,293,691,,1.000,,,,,,
+replay,project D,ae99d943,2,true,1036,139,1042,,1.000,,,,,,
+replay,project D,7ddd69ab,3,true,222,72,222,,1.000,,,,,,
+replay,project D,0628bc3e,55,true,549,128,566,,0.992,,,,,,
+replay,project D,81310bf1,17,true,520,159,523,,0.965,,,,,,
+replay,project D,bd6cc521,8,true,517,197,538,,0.995,,,,,,
+coverage,project A,5a754f8e,1,,,,,,,skim,8,5,3,3,2.5
+coverage,project A,5a754f8e,1,,,,,,,original,8,8,0,3,3
+coverage,project A,5a754f8e,14,,,,,,,skim,8,6,2,3,3
+coverage,project A,5a754f8e,14,,,,,,,original,8,8,0,3,3
+coverage,project A,5a754f8e,17,,,,,,,skim,8,4,2,3,3
+coverage,project A,5a754f8e,17,,,,,,,original,8,8,0,3,3
+coverage,project A,26e3945f,2,,,,,,,skim,8,5,0,3,3
+coverage,project A,26e3945f,2,,,,,,,original,8,8,0,3,3
+coverage,project B,ec9fc214,37,,,,,,,skim,8,4,1,3,3
+coverage,project B,ec9fc214,37,,,,,,,original,8,8,0,3,3
+coverage,project A,72d2362a,6,,,,,,,skim,8,5,2,3,2.5
+coverage,project A,72d2362a,6,,,,,,,original,8,8,0,3,3
+coverage,project B,f5d0a3c7,2,,,,,,,skim,8,3,2,3,3
+coverage,project B,f5d0a3c7,2,,,,,,,original,8,8,0,3,3
+coverage,project B,f5d0a3c7,0,,,,,,,skim,8,4,0,3,3
+coverage,project B,f5d0a3c7,0,,,,,,,original,8,8,0,3,3
+coverage,project B,0a893822,40,,,,,,,skim,8,4,2,3,3
+coverage,project B,0a893822,40,,,,,,,original,8,8,0,3,3
+coverage,project C,df3bd3ee,6,,,,,,,skim,6,6,0,3,3
+coverage,project C,df3bd3ee,6,,,,,,,original,6,6,0,3,3
+coverage,project C,df3bd3ee,8,,,,,,,skim,8,7,1,3,3
+coverage,project C,df3bd3ee,8,,,,,,,original,8,8,0,3,3
+coverage,project B,f74b9303,0,,,,,,,skim,8,5,3,3,3
+coverage,project B,f74b9303,0,,,,,,,original,8,8,0,3,3
+coverage,project C,df3bd3ee,3,,,,,,,skim,8,6,1,3,2
+coverage,project C,df3bd3ee,3,,,,,,,original,8,8,0,3,3
+coverage,project C,df3bd3ee,0,,,,,,,skim,8,4,3,3,3
+coverage,project C,df3bd3ee,0,,,,,,,original,8,6,2,3,2.5
+coverage,project C,df3bd3ee,4,,,,,,,skim,8,5,1,3,2
+coverage,project C,df3bd3ee,4,,,,,,,original,8,8,0,3,3
+coverage,project D,81310bf1,38,,,,,,,skim,8,3,3,3,1
+coverage,project D,81310bf1,38,,,,,,,original,8,8,0,3,3
+coverage,project D,d97ad6b1,0,,,,,,,skim,8,2,4,3,2.5
+coverage,project D,d97ad6b1,0,,,,,,,original,8,8,0,3,3
+coverage,project D,81310bf1,15,,,,,,,skim,8,7,1,3,3
+coverage,project D,81310bf1,15,,,,,,,original,8,8,0,3,3
+coverage,project D,0628bc3e,22,,,,,,,skim,8,2,4,3,1
+coverage,project D,0628bc3e,22,,,,,,,original,8,8,0,3,3
+coverage,project D,bd6cc521,11,,,,,,,skim,8,2,4,3,2.5
+coverage,project D,bd6cc521,11,,,,,,,original,8,8,0,3,3
+native,,3d4da77d,0,,,406,903,406,,,,,,,
+native,,3d4da77d,1,,,61,421,,,,,,,,
+native,,3d4da77d,2,,,110,592,110,,,,,,,
+native,,3d4da77d,3,,,88,602,88,,,,,,,
+native,,3d4da77d,4,,,243,750,243,,,,,,,
+native,,3d4da77d,5,,,101,649,197,,,,,,,
+native,,3d4da77d,6,,,217,867,403,,,,,,,
+native,,3d4da77d,7,,,74,285,74,,,,,,,
+native,,3d4da77d,8,,,356,973,356,,,,,,,
+native,,3d4da77d,9,,,183,681,183,,,,,,,
+native,,3d4da77d,10,,,97,341,97,,,,,,,
+native,,3d4da77d,11,,,96,341,96,,,,,,,
+native,,3d4da77d,12,,,183,379,183,,,,,,,
+native,,3d4da77d,13,,,139,461,268,,,,,,,
+native,,3d4da77d,14,,,227,677,359,,,,,,,
+native,,3d4da77d,15,,,249,528,249,,,,,,,
+native,,3d4da77d,16,,,203,397,203,,,,,,,
+native,,3d4da77d,17,,,196,638,353,,,,,,,
+native,,3d4da77d,18,,,216,427,393,,,,,,,
+native,,3d4da77d,19,,,183,436,183,,,,,,,
+native,,3d4da77d,20,,,158,302,158,,,,,,,
+native,,3d4da77d,21,,,159,348,159,,,,,,,
+native,,3d4da77d,22,,,178,280,178,,,,,,,
+native,,3d4da77d,24,,,161,242,161,,,,,,,
+native,,3d4da77d,25,,,215,382,215,,,,,,,
+native,,3d4da77d,26,,,226,378,226,,,,,,,
+native,,3d4da77d,27,,,343,459,343,,,,,,,
+native,,3d4da77d,28,,,248,364,248,,,,,,,
+native,,3d4da77d,30,,,456,765,544,,,,,,,
+native,,3d4da77d,31,,,279,511,363,,,,,,,
+native,,3d4da77d,32,,,372,632,543,,,,,,,
+native,,3d4da77d,34,,,174,271,,,,,,,,
+native,,3d4da77d,35,,,344,762,344,,,,,,,
+native,,0643f055,0,,,128,357,,,,,,,,
+native,,d3ee89af,0,,,243,474,,,,,,,,
+native,,0e750a3b,0,,,114,378,,,,,,,,
+native,,f077a091,0,,,148,405,148,,,,,,,
+native,,f077a091,1,,,231,358,,,,,,,,
+native,,435bb75a,0,,,216,690,216,,,,,,,
+native,,435bb75a,1,,,135,315,135,,,,,,,
+native,,435bb75a,2,,,77,248,,,,,,,,
+native,,4fb6d1b4,0,,,312,618,414,,,,,,,
+native,,4fb6d1b4,1,,,232,365,319,,,,,,,
+native,,4fb6d1b4,2,,,294,695,416,,,,,,,
+native,,4fb6d1b4,3,,,525,799,639,,,,,,,
+native,,4fb6d1b4,4,,,162,274,209,,,,,,,
+native,,4fb6d1b4,5,,,159,275,178,,,,,,,
+native,,4fb6d1b4,6,,,103,142,103,,,,,,,
+native,,4fb6d1b4,7,,,214,348,214,,,,,,,
+native,,4fb6d1b4,8,,,232,372,232,,,,,,,
+native,,4fb6d1b4,9,,,264,330,264,,,,,,,
+native,,4fb6d1b4,10,,,294,432,294,,,,,,,
+native,,4fb6d1b4,11,,,465,644,491,,,,,,,
+native,,4fb6d1b4,12,,,279,443,,,,,,,,
+native,,9e244d15,0,,,167,406,,,,,,,,
+native,,dbbb83fb,0,,,204,550,290,,,,,,,
+native,,dbbb83fb,1,,,192,557,192,,,,,,,
+native,,dbbb83fb,2,,,195,637,195,,,,,,,
+native,,dbbb83fb,3,,,104,194,104,,,,,,,
+native,,dbbb83fb,4,,,99,162,99,,,,,,,
+native,,dbbb83fb,5,,,224,410,224,,,,,,,
+native,,dbbb83fb,6,,,176,251,,,,,,,,
+native,,4171b83b,0,,,215,460,,,,,,,,
+native,,1fb38685,0,,,176,481,,,,,,,,
+native,,a323fa5a,0,,,245,552,,,,,,,,
+native,,c6436950,0,,,198,446,,,,,,,,
+native,,ee8c5f0a,0,,,392,461,392,,,,,,,
+native,,ee8c5f0a,1,,,278,424,278,,,,,,,
+native,,ee8c5f0a,2,,,318,502,318,,,,,,,
+native,,ee8c5f0a,3,,,64,71,64,,,,,,,
+native,,ee8c5f0a,4,,,279,413,279,,,,,,,
+native,,ee8c5f0a,5,,,450,483,450,,,,,,,
+native,,ee8c5f0a,6,,,194,252,194,,,,,,,
+native,,ee8c5f0a,7,,,74,82,74,,,,,,,
+native,,ee8c5f0a,8,,,241,290,,,,,,,,
+native,,ee8c5f0a,9,,,232,310,232,,,,,,,
+native,,ee8c5f0a,12,,,161,203,161,,,,,,,
+native,,ee8c5f0a,14,,,249,300,249,,,,,,,
+native,,ee8c5f0a,15,,,324,416,,,,,,,,
+native,,ee8c5f0a,16,,,317,473,317,,,,,,,
+native,,ee8c5f0a,17,,,146,176,146,,,,,,,
+native,,ee8c5f0a,19,,,191,661,191,,,,,,,
+native,,ee8c5f0a,20,,,222,428,222,,,,,,,
+native,,ee8c5f0a,21,,,288,452,288,,,,,,,
+native,,0e3ca263,0,,,204,466,204,,,,,,,
+native,,0e3ca263,1,,,121,292,121,,,,,,,
+native,,0e3ca263,2,,,132,209,132,,,,,,,
+native,,0e3ca263,3,,,133,233,133,,,,,,,
+native,,0e3ca263,4,,,234,414,234,,,,,,,
+native,,0e3ca263,5,,,117,263,145,,,,,,,
+native,,0e3ca263,6,,,125,318,125,,,,,,,
+native,,0e3ca263,7,,,117,272,,,,,,,,
+native,,0e3ca263,8,,,99,383,99,,,,,,,
+native,,0e3ca263,9,,,114,338,114,,,,,,,
+native,,0e3ca263,10,,,313,925,,,,,,,,
+native,,0e3ca263,11,,,189,535,203,,,,,,,
+native,,0e3ca263,12,,,141,353,141,,,,,,,
+native,,0e3ca263,13,,,175,467,175,,,,,,,
+native,,0e3ca263,14,,,298,700,,,,,,,,
+native,,febcd906,0,,,68,250,,,,,,,,
+native,,fc2a61d7,0,,,47,176,161,,,,,,,
+native,,1049241f,0,,,158,463,,,,,,,,
+native,,4c340db8,0,,,238,506,,,,,,,,
+native,,4c340db8,1,,,240,514,,,,,,,,
+native,,4c340db8,2,,,283,505,,,,,,,,
+native,,a6151d5e,0,,,375,637,,,,,,,,
+native,,94efdd2b,0,,,332,724,332,,,,,,,
+native,,94efdd2b,1,,,350,855,,,,,,,,
+native,,1c7aaedb,0,,,445,611,508,,,,,,,
+native,,1c7aaedb,1,,,462,655,462,,,,,,,
+native,,1c7aaedb,2,,,454,510,454,,,,,,,
+native,,1c7aaedb,3,,,496,654,496,,,,,,,
+native,,1c7aaedb,4,,,208,268,,,,,,,,
+native,,9a7f31c4,0,,,311,564,,,,,,,,
+native,,9a7f31c4,1,,,254,363,,,,,,,,
+native,,6a3158e5,0,,,165,331,,,,,,,,
+native,,b404cdba,0,,,444,657,,,,,,,,
+native,,19007a63,0,,,191,398,,,,,,,,
+native,,27f53adb,0,,,178,483,,,,,,,,
+native,,db93edb8,0,,,256,484,,,,,,,,
+native,,1154ec4e,0,,,7,33,,,,,,,,
+native,,9a885789,0,,,32,33,,,,,,,,
+native,,9dc08601,0,,,17,40,,,,,,,,
+native,,ca2e6343,0,,,10,73,,,,,,,,
+native,,d50e2fbd,0,,,17,48,,,,,,,,
+native,,f561ac6b,0,,,17,44,,,,,,,,
+native,,2f1c83a4,0,,,206,933,206,,,,,,,
+native,,2f1c83a4,1,,,279,1029,279,,,,,,,
+native,,2f1c83a4,2,,,252,723,252,,,,,,,
+native,,2f1c83a4,3,,,267,990,267,,,,,,,
+native,,2f1c83a4,4,,,162,338,162,,,,,,,
+native,,2f1c83a4,5,,,252,517,252,,,,,,,
+native,,2f1c83a4,6,,,234,419,234,,,,,,,
+native,,2f1c83a4,7,,,200,369,200,,,,,,,
+native,,2f1c83a4,8,,,441,1048,441,,,,,,,
+native,,2f1c83a4,9,,,298,547,298,,,,,,,
+native,,2f1c83a4,10,,,189,463,,,,,,,,
+native,,2f1c83a4,11,,,145,367,145,,,,,,,
+native,,2f1c83a4,12,,,692,1239,692,,,,,,,
+native,,2f1c83a4,13,,,416,933,416,,,,,,,
+native,,0ec9cfd5,0,,,478,696,478,,,,,,,
+native,,0ec9cfd5,1,,,321,527,,,,,,,,
+native,,0ec9cfd5,2,,,378,437,378,,,,,,,
+native,,0ec9cfd5,3,,,372,470,372,,,,,,,
+native,,0ec9cfd5,4,,,224,252,,,,,,,,
+native,,8e246f6f,0,,,265,563,,,,,,,,
+native,,b52e74cf,0,,,137,425,,,,,,,,
+native,,c5637278,0,,,96,127,,,,,,,,
+native,,210a28ff,0,,,198,466,,,,,,,,
+native,,2ba01c45,0,,,136,474,,,,,,,,

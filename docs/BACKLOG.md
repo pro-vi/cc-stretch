@@ -109,7 +109,8 @@ that account did too: an invented reply about cache options was refused there an
 another account, while a plain prompt was answered on both. `bench/ab.ts` stopped after eight
 failures in a row, as it should, and said only that; resumed, it sent the refused prompts again.
 Fix shape: when the failures that stop a run are such refusals, the stop line says so and says
-that a resume sends them again. Not known: how long an account stays that way, and what in a
+that a resume sends them again, and resuming a folder with unsettled safety-refused slots prints a
+warning before resending them. Not known: how long an account stays that way, and what in a
 rewrite request draws the first refusals.
 
 ## letters-with-ime
@@ -140,8 +141,9 @@ switch the input method off first.
 - Signal: none. Nothing compares the stored counts with what `bench/measure.ts` gives today.
 - Promote when: the next change to `bench/measure.ts` or `hooks/parse.ts` that changes what the
   skim counts. Neither file changed between b0585db and ec1b1d7.
-- Fix shape: `bench/report.ts` recomputes skim and full from each row's saved text with
-  `bench/measure.ts`; rows without text (the native rows) keep their stored counts.
+- Fix shape: `bench/report.ts` recomputes `skim` and `full` from each row's saved `text` with
+  `bench/measure.ts`; `original` and `recall` stay as stored in the replay file unless refreshed
+  from the source transcripts, and rows without `text` (the native rows) keep their stored counts.
 
 ## nested-key-separator
 

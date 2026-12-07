@@ -5,8 +5,7 @@
 // the transcript. Prints counts, and no text of any reply.
 //   node bench/depth.ts ~/.claude/projects/*/*.jsonl
 import { parse, stretches } from '../hooks/parse.ts'
-import { isRecordedProductSession } from './counts.ts'
-import { LONG_WORDS, render, words } from './measure.ts'
+import { isRecordedProductSession, LONG_WORDS, render, words } from './measure.ts'
 import { sessionOf } from './transcripts.ts'
 
 /** Each depth's name and the context tokens it ends before. */
