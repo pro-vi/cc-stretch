@@ -674,19 +674,30 @@ function report() {
     const pairCounts = pairedCases.flatMap(c => arms.map(arm => texts(found.filter(r => r.arm === arm && r.case === c)).length))
     const hasUnevenRepeats = new Set(pairCounts).size > 1
     if (pairedCases.length > 0 && (pairedCases.length < attemptedCount || hasUnevenRepeats)) {
+      const fmtCaseCount = (n: number) => (Math.abs(n - Math.round(n)) < 1e-9 ? String(Math.round(n)) : n.toFixed(1))
       console.log(`\nPaired subset (${pairedCases.length} cases where every arm answered in text, each case weighted equally):`)
       for (const arm of arms) {
         const sub = found.filter(r => r.arm === arm && pairedCases.includes(r.case))
         const byCase = pairedCases.map(c => texts(found.filter(r => r.arm === arm && r.case === c)))
         const caseSkims = byCase.map(list => sum(list.map(r => r.sizes.skim)) / list.length)
         const caseFulls = byCase.map(list => sum(list.map(r => r.sizes.full)) / list.length)
-        const dropped = texts(sub).filter(r => r.closing === 'dropped').length
-        const kept = texts(sub).filter(r => isInStretch(r.closing)).length
+        const caseDropped = sum(byCase.map(list => list.filter(r => r.closing === 'dropped').length / list.length))
+        const caseKept = sum(byCase.map(list => list.filter(r => isInStretch(r.closing)).length / list.length))
+        const closingSummary =
+          caseKept === 0
+            ? `${fmtCaseCount(caseDropped)} of 0`
+            : `${fmtCaseCount(caseDropped)} of ${fmtCaseCount(caseKept)} (${Math.round((100 * caseDropped) / caseKept)}%)`
+        const pairedLabels = (() => {
+          if (byCase.some(list => list.some(r => r.grade === undefined))) return 'ungraded'
+          const hits = sum(byCase.map(list => sum(list.map(r => LABEL.tally(r.counts).hits)) / list.length))
+          const of = sum(byCase.map(list => sum(list.map(r => LABEL.tally(r.counts).of)) / list.length))
+          return of === 0 ? 'none' : `${fmtCaseCount(hits)} of ${fmtCaseCount(of)} (${Math.round((100 * hits) / of)}%)`
+        })()
         const top3 = byCase.some(list => list.some(r => r.grade === undefined))
           ? 'ungraded'
           : pct(byCase.map(list => sum(list.map(r => replyCredit(r, 3))) / list.length))
         console.log(
-          `- ${arm}: ${texts(sub).length} text replies; closing gist dropped ${dropped} of ${kept}; words closed / open ${mean(caseSkims)} / ${mean(caseFulls)}${hasGrades ? `; labels ${labelCell(sub)}; top-3 points ${top3}` : ''}`,
+          `- ${arm}: ${texts(sub).length} text replies; closing gist dropped ${closingSummary}; words closed / open ${mean(caseSkims)} / ${mean(caseFulls)}${hasGrades ? `; labels ${pairedLabels}; top-3 points ${top3}` : ''}`,
         )
       }
     }

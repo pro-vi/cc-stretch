@@ -301,9 +301,10 @@ The candidate is adopted when, on a model with at least `--min-sessions` session
 95% interval of the target rate's difference lies below zero (`high < 0`), and every other powered
 rate's upper 95% bound lies at or below `+<margin>` points (`high <= margin`, default `+5` points —
 testing non-inferiority rather than waiting for `low > 0` proved harm, and flooring small-sample
-candidate rates with the exact one-sided 95% Clopper-Pearson binomial bound so zero-failure and
-rare-failure samples stay strictly monotone and need at least 59 eligible candidate observations to
-rule out `+5` points against a `0%` baseline). Rare rates below `--min-sessions` fail if their observed
+candidate rates by the session-cluster unseen-failure bound `1 - (1 - candRate) * 0.05^(1/S) - baseRate`
+so correlated replies inside a session are never treated as independent trials, zero-failure and
+rare-failure samples stay strictly monotone, and at least 59 candidate sessions are required to rule
+out `+5` points against a `0%` baseline). Rare rates below `--min-sessions` fail if their observed
 difference exceeds `+<margin>` points and are otherwise named explicitly on the verdict line.
 Otherwise the plugin's guide stays. Either way, clear the setting.
 

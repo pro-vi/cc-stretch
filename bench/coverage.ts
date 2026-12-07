@@ -5,6 +5,7 @@
 // frozen point list without seeing the original reply or the other reader's notes.
 //   node bench/coverage.ts [--per-project 5] [--replay bench/out/replay.jsonl] [--reader opus] [--judge opus] > bench/out/coverage.jsonl
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -88,6 +89,7 @@ function tally(verdicts: Grade[]) {
 }
 
 const slotKey = (r: { project: string; session: string; turn: number }) => `${r.project}#${r.session}#${r.turn}`
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
 type Slot = { project: string; session: string; turn: number }
 function readSlot(line: string): Slot {
@@ -247,7 +249,7 @@ try {
           ask(judgeModel, CHECK(points, skimNotes)).then(ans => readChecks(ans, points.length)),
           ask(judgeModel, CHECK(points, originalNotes)).then(ans => readChecks(ans, points.length)),
         ])
-        const row = { project: r.project, session: r.session, turn: r.turn }
+        const row = { project: r.project, session: r.session, turn: r.turn, rewrite: sha256(r.text) }
         outputs[i] = [
           JSON.stringify({ ...row, version: 'skim', ...tally(skimVerdicts) }),
           JSON.stringify({ ...row, version: 'original', ...tally(originalVerdicts) }),

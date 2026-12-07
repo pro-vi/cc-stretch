@@ -626,32 +626,64 @@ const sessionsTwo = [
 ]
 bench(['cases', '--out', pairedWeightOut, '--where', 'closing', ...sessionsTwo], {}, RESEND)
 mkdirSync(join(pairedWeightOut, 'replies'), { recursive: true })
+mkdirSync(join(pairedWeightOut, 'grades'), { recursive: true })
 const g0Hash = sha256(GUIDE)
 const ssHash = sha256(GUIDE.replace('- Stretches nest:', '- Stretches may nest:'))
-const tenSkim = 'One two three four five {{six seven eight nine ten.|six seven eight nine ten eleven twelve.}}'
-const fortySkim = `${Array.from({ length: 34 }, (_, i) => `w${i}`).join(' ')} {{thirty five thirty six thirty seven.|thirty five thirty six thirty seven thirty eight.}}`
-const writeResendReply = (c: number, arm: string, repeat: number, guide: string, text: string, tools: string[] = []) => {
+const caseZeroDropped = 'One two three {{four.|four five six.}}\n\n{{Status: built; ship next.|---\n\n**Next** · deploy\n\n---}}'
+const caseOneKept = `${Array.from({ length: 30 }, (_, i) => `w${i}`).join(' ')} {{thirty one thirty two.|thirty one thirty two thirty three.}}\n\n{{Status: built; ship next.|Status: built; ship next.\n\n---\n\n**Next** · deploy\n\n---}}`
+const ptsOne = ['Ship next.']
+writeFileSync(join(pairedWeightOut, 'points.json'), JSON.stringify({ judge: 'claude-sonnet-5-5', points: { '0': ptsOne, '1': ptsOne } }, null, 2) + '\n')
+const writeResendReply = (
+  c: number,
+  arm: string,
+  repeat: number,
+  guide: string,
+  text: string,
+  tools: string[] = [],
+  grade?: { labelVerdicts: ('label' | 'gist')[]; verdicts: ('yes' | 'partly' | 'no')[] },
+) => {
   writeFileSync(
     join(pairedWeightOut, 'replies', `${c}-${arm}-${repeat}.json`),
     JSON.stringify({ case: c, arm, repeat, guide, claude: '9.9.9 (Claude Code)', exitCode: tools.length > 0 ? 1 : 0, text, tools }, null, 2) + '\n',
   )
+  if (grade !== undefined) {
+    writeFileSync(
+      join(pairedWeightOut, 'grades', `${c}-${arm}-${repeat}.json`),
+      JSON.stringify(
+        {
+          case: c,
+          arm,
+          repeat,
+          answerSha256: sha256(text),
+          pointsSha256: sha256(JSON.stringify(ptsOne)),
+          judge: 'sonnet',
+          models: ['claude-sonnet-5-5'],
+          ...grade,
+        },
+        null,
+        2,
+      ) + '\n',
+    )
+  }
 }
-// Case 0: g0 has 2 text replies (10 skim words each); Case 1: g0 has 1 text reply (40 skim words) + 1 tool call (both attempted cases still have >= 1 text reply per arm).
-// Pooled skim mean for g0 is (10 + 10 + 40) / 3 = 20; equal-case-weighted Paired subset skim mean is (10 + 40) / 2 = 25.
-writeResendReply(0, 'g0', 1, g0Hash, tenSkim)
-writeResendReply(0, 'g0', 2, g0Hash, tenSkim)
-writeResendReply(1, 'g0', 1, g0Hash, fortySkim)
+// Both arms give identical answers within each case (Case 0: dropped closing gist + label + yes; Case 1: kept closing gist + gist + no),
+// with asymmetric repeat survival (g0: 2 on Case 0, 1 on Case 1; series-short: 1 on Case 0, 2 on Case 1).
+// Every equal-case-weighted Paired subset metric (closing drops, skim/full words, labels, top-3 points) must match identically across arms.
+writeResendReply(0, 'g0', 1, g0Hash, caseZeroDropped, [], { labelVerdicts: ['label', 'gist'], verdicts: ['yes'] })
+writeResendReply(0, 'g0', 2, g0Hash, caseZeroDropped, [], { labelVerdicts: ['label', 'gist'], verdicts: ['yes'] })
+writeResendReply(1, 'g0', 1, g0Hash, caseOneKept, [], { labelVerdicts: ['gist', 'gist'], verdicts: ['no'] })
 writeResendReply(1, 'g0', 2, g0Hash, '', ['Bash'])
-writeResendReply(0, 'series-short', 1, ssHash, tenSkim)
-writeResendReply(0, 'series-short', 2, ssHash, tenSkim)
-writeResendReply(1, 'series-short', 1, ssHash, tenSkim)
-writeResendReply(1, 'series-short', 2, ssHash, tenSkim)
+writeResendReply(0, 'series-short', 1, ssHash, caseZeroDropped, [], { labelVerdicts: ['label', 'gist'], verdicts: ['yes'] })
+writeResendReply(0, 'series-short', 2, ssHash, '', ['Bash'])
+writeResendReply(1, 'series-short', 1, ssHash, caseOneKept, [], { labelVerdicts: ['gist', 'gist'], verdicts: ['no'] })
+writeResendReply(1, 'series-short', 2, ssHash, caseOneKept, [], { labelVerdicts: ['gist', 'gist'], verdicts: ['no'] })
 const pairedWeightReport = bench(['report', '--out', pairedWeightOut], {}, RESEND)
 check(
-  'resend report weights each paired case equally across surviving repeats',
+  'resend report weights closing drops, word counts, labels, and point coverage equally per paired case across uneven repeats',
   pairedWeightReport.status === 0 &&
     pairedWeightReport.output.includes('Paired subset (2 cases where every arm answered in text, each case weighted equally):') &&
-    pairedWeightReport.output.includes('- g0: 3 text replies; closing gist dropped 0 of 0; words closed / open 25 /'),
+    pairedWeightReport.output.includes('- g0: 3 text replies; closing gist dropped 1 of 2 (50%); words closed / open 23 / 25; labels 1 of 2 (50%); top-3 points 50%') &&
+    pairedWeightReport.output.includes('- series-short: 3 text replies; closing gist dropped 1 of 2 (50%); words closed / open 23 / 25; labels 1 of 2 (50%); top-3 points 50%'),
   pairedWeightReport.output,
 )
 
@@ -835,6 +867,19 @@ writeFileSync(
   ].join('\n') + '\n',
 )
 const mismatchedCovReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--coverage', mismatchedCovFile, '--native', nativeSampleFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
+const otherRewriteReplayFile = join(scratch, 'other-rewrite-replay.jsonl')
+writeFileSync(
+  otherRewriteReplayFile,
+  readFileSync(fullReplayFile, 'utf8')
+    .trim()
+    .split('\n')
+    .map(l => {
+      const row = JSON.parse(l) as Record<string, unknown>
+      return JSON.stringify({ ...row, text: `${String(row.text ?? '')} Different rewrite.` })
+    })
+    .join('\n') + '\n',
+)
+const otherRewriteCovReport = spawnSync('node', [REPORT, '--replay', otherRewriteReplayFile, '--coverage', fullCovFile, '--native', nativeSampleFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
 const validReport = spawnSync('node', [REPORT, '--replay', fullReplayFile, '--coverage', fullCovFile, '--native', nativeSampleFile, '--out-md', outMdPath, '--out-csv', outCsvPath], { encoding: 'utf8' })
 const csvLines = existsSync(outCsvPath) ? readFileSync(outCsvPath, 'utf8').trim().split('\n') : []
 const csvParsed = csvLines.slice(1).map(l => l.split(','))
@@ -842,10 +887,12 @@ const csvCovSkim = csvParsed.filter(cols => cols[0] === 'coverage' && cols[10] =
 const csvNative = csvParsed.filter(cols => cols[0] === 'native')
 const csvNativeNoted = csvNative.filter(cols => cols[8] !== '')
 check(
-  'report.ts refuses partial flag overrides, missing files, and coverage slot mismatches, names its input flags, and writes recomputable replay/coverage/native rows to CSV',
+  'report.ts refuses partial flag overrides, missing files, slot mismatches, and coverage from another rewrite, names its input flags, and writes recomputable CSV rows',
   partialOverrideReport.status === 1 &&
     missingCovReport.status === 1 &&
     mismatchedCovReport.status === 1 &&
+    otherRewriteCovReport.status === 1 &&
+    otherRewriteCovReport.stderr.includes('does not match the rewrite text') &&
     validReport.status === 0 &&
     readFileSync(outMdPath, 'utf8').includes('--replay') &&
     csvParsed.filter(cols => cols[0] === 'replay').length === 2 &&

@@ -3,15 +3,17 @@
 // (keeping original and recall as stored in the replay file unless refreshed from transcripts), and
 // reports session counts plus session-clustered 95% intervals.
 //   node bench/report.ts [--replay <file> --coverage <file|none> --native <file|none>] [--out-md <file>] [--out-csv <file>]
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { measure } from './measure.ts'
 
 type Row = { source: 'native' | 'replay'; project?: string; session?: string; turn?: number; original?: number; skim: number; full: number; read?: number; rewritten?: boolean; recall?: number; text?: string }
-type Graded = { project: string; session?: string; turn?: number; version: 'skim' | 'original'; points: number; yes: number; partly: number; verdicts?: string[] }
+type Graded = { project: string; session?: string; turn?: number; rewrite?: string; version: 'skim' | 'original'; points: number; yes: number; partly: number; verdicts?: string[] }
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
-const fail = (message: string): never => {
+function fail(message: string): never {
   console.error(message)
   process.exit(1)
 }
@@ -75,16 +77,26 @@ if (values.coverage !== undefined && values.coverage !== 'none' && graded.length
   fail(`No coverage rows in ${coverageFile}. Pass --coverage none to omit the Coverage section.`)
 }
 if (graded.length > 0) {
-  const replaySlots = new Set(replay.map(r => `${r.project ?? ''}#${(r.session ?? '').slice(0, 8)}#${r.turn ?? -1}`))
-  const fullReplaySlots = new Set(replay.map(r => `${r.project ?? ''}#${r.session ?? ''}#${r.turn ?? -1}`))
-  const unmatched = graded.filter(g => {
-    if (g.turn === undefined) return false
-    const fullKey = `${g.project}#${g.session ?? ''}#${g.turn}`
-    const shortKey = `${g.project}#${(g.session ?? '').slice(0, 8)}#${g.turn}`
-    return !fullReplaySlots.has(fullKey) && !replaySlots.has(shortKey)
-  })
-  if (unmatched.length > 0) {
-    fail(`Coverage input ${coverageFile} names ${unmatched.length} row(s) absent from ${replayFile} (first: ${unmatched[0]?.project}#${unmatched[0]?.session ?? ''}#${unmatched[0]?.turn ?? ''}).`)
+  const byFullSlot = new Map<string, Row>()
+  const byShortSlot = new Map<string, Row>()
+  for (const r of replay) {
+    byFullSlot.set(`${r.project ?? ''}#${r.session ?? ''}#${r.turn ?? -1}`, r)
+    byShortSlot.set(`${r.project ?? ''}#${(r.session ?? '').slice(0, 8)}#${r.turn ?? -1}`, r)
+  }
+  for (const g of graded) {
+    if (g.turn === undefined) {
+      fail(`Coverage input ${coverageFile} holds a row with no turn index (${g.project}#${g.session ?? ''}).`)
+    }
+    const matched =
+      byFullSlot.get(`${g.project}#${g.session ?? ''}#${g.turn}`) ??
+      byShortSlot.get(`${g.project}#${(g.session ?? '').slice(0, 8)}#${g.turn}`)
+    if (matched === undefined || !matched.rewritten || matched.text === undefined) {
+      fail(`Coverage input ${coverageFile} names a row absent or unrewritten in ${replayFile} (${g.project}#${g.session ?? ''}#${g.turn}).`)
+    }
+    const expectedDigest = sha256(matched.text)
+    if (g.rewrite !== expectedDigest) {
+      fail(`Coverage input ${coverageFile} does not match the rewrite text in ${replayFile} at ${g.project}#${g.session ?? ''}#${g.turn} (expected rewrite digest ${expectedDigest.slice(0, 12)}, got ${g.rewrite ? g.rewrite.slice(0, 12) : 'missing'}). Re-run bench/coverage.ts against ${replayFile}.`)
+    }
   }
 }
 

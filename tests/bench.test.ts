@@ -259,7 +259,8 @@ describe('live counts', () => {
     expect(verdictOf([...mixedBase].reverse(), [...mixedCand].reverse(), { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.3, draws: 1000 })).toEqual(
       verdictOf(mixedBase, mixedCand, { target: LABEL, guards: [ksw], minSessions: 8, margin: 0.3, draws: 1000 }),
     )
-    // Monotonicity across 0 vs 1 failure on multi-reply sessions, and finite formatting under margin = 0.
+    // Correlated replies within 30 sessions do not inflate effective cluster power (still ~9.5 pts > +5 pts),
+    // and failure counts remain strictly monotone from 0 to 1 failure at both 30 and 60 sessions.
     const base30x2 = Array.from({ length: 30 }, (_, i) => `b${String(i).padStart(2, '0')}`).flatMap(s => [
       counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
       counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
@@ -269,9 +270,26 @@ describe('live counts', () => {
       counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
     ])
     const one30x2 = zero30x2.map((r, idx) => (idx === 0 ? counted(r.session, `${LONG} ${REWORDED}`, undefined, ['gist']) : r))
-    const vZero = verdictOf(base30x2, zero30x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
-    const vOne = verdictOf(base30x2, one30x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
-    expect([vZero.adopts, vOne.adopts, (vZero.guards[0]?.high ?? 1) < (vOne.guards[0]?.high ?? 0)]).toEqual([true, false, true])
+    const vZero30 = verdictOf(base30x2, zero30x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
+    const vOne30 = verdictOf(base30x2, one30x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
+    expect([vZero30.adopts, vZero30.guards[0]?.status, vOne30.adopts, (vZero30.guards[0]?.high ?? 1) < (vOne30.guards[0]?.high ?? 0)]).toEqual([
+      false,
+      'underpowered',
+      false,
+      true,
+    ])
+    const base60x2 = Array.from({ length: 60 }, (_, i) => `b${String(i).padStart(2, '0')}`).flatMap(s => [
+      counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
+      counted(s, `${LONG} ${KEPT}`, undefined, ['label']),
+    ])
+    const zero60x2 = Array.from({ length: 60 }, (_, i) => `c${String(i).padStart(2, '0')}`).flatMap(s => [
+      counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
+      counted(s, `${LONG} ${KEPT}`, undefined, ['gist']),
+    ])
+    const one60x2 = zero60x2.map((r, idx) => (idx === 0 ? counted(r.session, `${LONG} ${REWORDED}`, undefined, ['gist']) : r))
+    const vZero60 = verdictOf(base60x2, zero60x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
+    const vOne60 = verdictOf(base60x2, one60x2, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0.05, draws: 1000 })
+    expect([vZero60.adopts, vOne60.adopts, (vZero60.guards[0]?.high ?? 1) < (vOne60.guards[0]?.high ?? 0)]).toEqual([true, false, true])
     const zeroMargin = verdictOf(base60, safe60, { target: LABEL, guards: [ksw], minSessions: 30, margin: 0, draws: 500 })
     expect(zeroMargin.adopts).toBe(false)
     expect(zeroMargin.reason.includes('Infinity')).toBe(false)

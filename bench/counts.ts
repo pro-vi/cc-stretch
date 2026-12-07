@@ -198,7 +198,7 @@ export type GuardCheck = {
   status: 'pass' | 'fail' | 'underpowered'
   sessions: [base: number, candidate: number]
   zeroEventHigh?: number
-  neededObservations?: number
+  neededSessions?: number
   difference?: number
   low?: number
   high?: number
@@ -211,75 +211,13 @@ export type TrialVerdict = {
   guards: GuardCheck[]
 }
 
-function logGamma(z: number): number {
-  const c = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.001208650973866179, -0.000005395239384953]
-  let y = z
-  let tmp = z + 5.5
-  tmp -= (z + 0.5) * Math.log(tmp)
-  let ser = 1.000000000190015
-  for (const coeff of c) ser += coeff / ++y
-  return -tmp + Math.log((2.5066282746310005 * ser) / z)
-}
-
-function regBeta(x: number, a: number, b: number): number {
-  if (x <= 0) return 0
-  if (x >= 1) return 1
-  const cf = (pa: number, pb: number, px: number) => {
-    const EPS = 1e-12
-    const FPMIN = 1e-30
-    const qab = pa + pb
-    const qap = pa + 1
-    const qam = pa - 1
-    let c = 1
-    let d = 1 - (qab * px) / qap
-    if (Math.abs(d) < FPMIN) d = FPMIN
-    d = 1 / d
-    let h = d
-    for (let m = 1; m <= 200; m++) {
-      const m2 = 2 * m
-      let aa = (m * (pb - m) * px) / ((qam + m2) * (pa + m2))
-      d = 1 + aa * d
-      if (Math.abs(d) < FPMIN) d = FPMIN
-      c = 1 + aa / c
-      if (Math.abs(c) < FPMIN) c = FPMIN
-      d = 1 / d
-      h *= d * c
-      aa = (-(pa + m) * (qab + m) * px) / ((pa + m2) * (qap + m2))
-      d = 1 + aa * d
-      if (Math.abs(d) < FPMIN) d = FPMIN
-      c = 1 + aa / c
-      if (Math.abs(c) < FPMIN) c = FPMIN
-      d = 1 / d
-      const del = d * c
-      h *= del
-      if (Math.abs(del - 1) < EPS) break
-    }
-    return h
-  }
-  const bt = Math.exp(logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x))
-  return x < (a + 1) / (a + b + 2) ? (bt * cf(a, b, x)) / a : 1 - (bt * cf(b, a, 1 - x)) / b
-}
-
-/** Exact one-sided 95% Clopper-Pearson binomial upper bound for `hits` failures out of `of` eligible observations. */
-function clopperPearsonUpper95(hits: number, of: number): number {
-  if (of <= 0 || hits >= of) return 1
-  if (hits <= 0) return 1 - 0.05 ** (1 / of)
-  let lo = 0
-  let hi = 1
-  for (let i = 0; i < 56; i++) {
-    const mid = (lo + hi) / 2
-    if (regBeta(mid, hits + 1, of - hits) < 0.95) lo = mid
-    else hi = mid
-  }
-  return (lo + hi) / 2
-}
-
 /**
  * Evaluates a candidate guide against `base` on a pre-specified `target` rate and `guards`:
  * - `target` passes only when both arms have at least `minSessions` sessions and the whole 95% interval lies below zero (`high < 0`).
  * - Each guard with at least `minSessions` sessions in both arms passes only when its upper 95% bound is at most `+margin` (`high <= margin`),
- *   flooring the session-bootstrap upper bound by the exact one-sided 95% Clopper-Pearson binomial upper bound (`clopperPearsonUpper95(hits, of) - baseRate`)
- *   so zero-failure and rare-failure samples stay strictly monotone in failure count and never pass on a degenerate `[0, 0]` draw.
+ *   flooring the session-bootstrap upper bound by the session-cluster worst-case unseen-failure bound
+ *   (`1 - (1 - candRate) * 0.05 ** (1 / candidateSessions) - baseRate`) so correlated replies within a session are never treated as
+ *   independent trials (`0` failures across `S` sessions always carries `1 - 0.05 ** (1 / S)`) while staying strictly monotone in failure count.
  * - Rare guards below `minSessions` fail if their observed difference exceeds `+margin`, and otherwise are named explicitly in `reason`.
  */
 export function verdictOf(
@@ -310,14 +248,15 @@ export function verdictOf(
       return { name: failure.name, status: 'underpowered', sessions, ...(d !== undefined && d) }
     }
     const candTot = totalOf(candidate)
+    const candRate = rateOf(candidate)
     const baseRate = rateOf(base)
-    const binomialHigh = clopperPearsonUpper95(candTot.hits, candTot.of) - baseRate
-    const high = Math.max(d.high, binomialHigh)
+    const clusterHigh = 1 - (1 - candRate) * 0.05 ** (1 / candidate.length) - baseRate
+    const high = Math.max(d.high, clusterHigh)
     if (candTot.hits === 0 && d.high <= margin && high > margin) {
       const targetCandRate = baseRate + margin
-      const neededObservations =
+      const neededSessions =
         targetCandRate <= 0 ? Number.POSITIVE_INFINITY : targetCandRate >= 1 ? 1 : Math.ceil(Math.log(0.05) / Math.log(1 - targetCandRate))
-      return { name: failure.name, status: 'underpowered', sessions, ...d, high, zeroEventHigh: high, neededObservations }
+      return { name: failure.name, status: 'underpowered', sessions, ...d, high, zeroEventHigh: high, neededSessions }
     }
     return { name: failure.name, status: high <= margin ? 'pass' : 'fail', sessions, ...d, high }
   })
@@ -336,7 +275,7 @@ export function verdictOf(
     return { adopts: false, reason: `guardrail upper bound exceeds +${Math.round(100 * margin)} points: ${broken.join('; ')}${uncheckedNote}`, target, guards }
   }
   if (zeroUnderpowered.length > 0) {
-    const needed = Math.max(...zeroUnderpowered.map(g => g.neededObservations ?? Number.POSITIVE_INFINITY))
+    const needed = Math.max(...zeroUnderpowered.map(g => g.neededSessions ?? Number.POSITIVE_INFINITY))
     const detail = zeroUnderpowered.map(g => `${g.name} (0 in ${g.sessions[1]} sessions)`).join('; ')
     if (!Number.isFinite(needed)) {
       return {
@@ -348,7 +287,7 @@ export function verdictOf(
     }
     return {
       adopts: false,
-      reason: `zero-event guardrail needs at least ${needed} eligible candidate observations (or wider --margin) to rule out +${Math.round(100 * margin)} points: ${detail}${uncheckedNote}`,
+      reason: `zero-event guardrail needs at least ${needed} sessions (or wider --margin) to rule out +${Math.round(100 * margin)} points: ${detail}${uncheckedNote}`,
       target,
       guards,
     }
