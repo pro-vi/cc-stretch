@@ -29,16 +29,15 @@ Marketplaces tab.
 
 ## What to expect
 
-You read about a quarter to a half of what Claude writes, depending on the reply. Across 69 real
+You read about a quarter to a half of what Claude writes, and rarely need to click. Across 69 real
 replies from four of my coding projects, rewritten under the 0.6.0 guide, the version you see
-before clicking was 28% of the words Claude wrote without the plugin (95% session interval
-23%–33%), carrying 87% of the top three must-know points and 69% of all of them on the 20 replies
-graded for coverage. In 150 stretched replies written with the 0.6.0 plugin on across 41 working
-sessions, the closed view was 49% of the full reply (53% read after clicks on the 102 replies with
-a reading note; 54% closed across all 148 guided Opus replies when unstretched replies are
-included). My replies run long and end in a status block, so if yours are short you will save less.
-How this was measured, what still breaks, and how to run it on your own transcripts:
-[`bench/`](bench/README.md) and [`bench/REPORT.md`](bench/REPORT.md).
+before clicking is 28% of the words Claude wrote without the plugin — up from 17% at launch, and
+carrying 87% of each reply's top three must-know points instead of two in three. In 41 live working
+sessions with 0.6.0 on (150 stretched replies), the closed reply was 49% of the full text, and I
+read 53% after opening the few phrases I wanted (54% closed across all guided Opus replies,
+unstretched ones included). My replies run long and end in a status block, so if yours are short
+you will save less. How this was measured, what still breaks, and how to run it on your own
+transcripts: [`bench/`](bench/README.md) and [`bench/REPORT.md`](bench/REPORT.md).
 
 ## A silly plugin about a serious idea
 
