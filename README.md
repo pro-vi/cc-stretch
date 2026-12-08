@@ -84,9 +84,13 @@ never lose your place.
   of one stretch shows `▸` closed and `▾` open in its gutter with wrapped lines aligned under the
   words, and `alt+↓` / `alt+↑` puts the jump letter over the arrow so the text stays readable.
 - **Session switch and motion.** Run `/cc-stretch:stretch [on|off]` to switch stretchtext for the
-  current session (off stops sending the guide and draws every stretch open). In `/plugin`'s
-  Configure options, `startOn` (default `true`) controls whether new sessions start on, and `motion`
-  sets how stretches open and close: `grow` (default, 0.45–1.4 s), `fast` (0.2 s), or `instant`.
+  current session: `off` draws every stretch open and stops new plugin guide injection. If
+  `cc-stretch:stretchtext` is selected, Claude Code keeps sending that output style until you run
+  `/output-style default`; under the default style after turn 1, Claude Code's system-prompt
+  snapshot (as of 2.1.339) keeps an earlier guide until a new session unless snapshots are disabled.
+  In `/plugin`'s Configure options, `startOn` (default `true`) controls whether new sessions start
+  on, and `motion` sets how stretches open and close: `grow` (default, 0.45–1.4 s), `fast` (0.2 s),
+  or `instant`.
 - **Words to click before a lone period.** When Claude makes a sentence's period the link to more,
   or a spot with no words at all, the sentence's words before it open it too, marked like the link,
   so there is a phrase to click rather than one cell. This is in the terminal's fullscreen layout;
@@ -177,7 +181,10 @@ checked against `@earendil-works/pi-coding-agent` 0.87.1) reuses `hooks/parse.ts
 in Pi's TUI: replies fold by paragraph, left-click opens or closes a block in place (leaving drags
 to Pi for selection), `before_agent_start` attaches the guide as a `stretchtext` system-prompt
 section plus a hidden reading note of opened stretches, and `/stretch [open|close|on|off|status]`
-controls folding or toggles stretchtext for the session.
+controls folding or toggles stretchtext for the session. Because Pi 0.87.1 runs `message_end` before
+message persistence and passes only text to markdown transformers, replies that mix plain text or
+thinking parts with stretched parts (or repeat an unowned reply's exact text) stay in Pi's native
+renderer drawn open so reading order and visibility are preserved.
 
 ```
 pi -e /path/to/cc-stretch/pi/index.ts

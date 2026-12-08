@@ -400,9 +400,15 @@ async function isOn($: EngineInterface, startsOn: boolean): Promise<boolean> {
   return (await outputStyleOf($)) === OUTPUT_STYLE
 }
 
-/** One-line reply for /cc-stretch:stretch naming whether stretchtext is on and where Claude's guide comes from. */
+/** One-line reply for /cc-stretch:stretch naming whether folding is on and which guide source remains active. */
 function switchAnswer(enabled: boolean, activeStyle: string, sendsGuide: boolean): string {
-  if (!enabled) return 'Stretchtext off: Claude gets no stretch rules from the system prompt, and every stretch is drawn open.'
+  if (!enabled) {
+    if (activeStyle === OUTPUT_STYLE) {
+      return `Stretchtext off: every stretch is drawn open and plugin folding is off. Output style ${OUTPUT_STYLE} is still selected and keeps sending its rules; run /output-style default to stop it.`
+    }
+    if (!sendsGuide) return 'Stretchtext off: every stretch is drawn open (systemPromptGuide is off).'
+    return "Stretchtext off: every stretch is drawn open and this plugin stops adding its guide. If a turn already ran in this session, Claude Code's system-prompt snapshot (as of 2.1.339) keeps sending the earlier guide until a new session (or with snapshots disabled)."
+  }
   if (activeStyle === OUTPUT_STYLE) return `Stretchtext on: the output style ${OUTPUT_STYLE} holds the rules.`
   if (!sendsGuide) return `Stretchtext on: systemPromptGuide is off, so Claude gets no rules unless you run /output-style ${OUTPUT_STYLE}.`
   return 'Stretchtext on: Claude gets the stretchtext guide in the system prompt.'

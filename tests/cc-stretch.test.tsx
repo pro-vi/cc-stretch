@@ -3102,6 +3102,8 @@ describe('the stretchtext switch', () => {
 
     const off = await runStretch($, 'off')
     expect(off.text).toContain('Stretchtext off')
+    expect(off.text).toContain('system-prompt snapshot')
+    expect(off.text).not.toContain('Claude gets no stretch rules')
     expect((await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'] })).sections).toEqual([])
     const streamedOff = await $.classic.MessageDisplay({ turn_id: 't1', message_id: 'm-off', index: 0, delta: 'A {{b|c}}', final: true })
     expect(streamedOff.displayContent).toBe('A {{b|c}}')
@@ -3136,5 +3138,9 @@ describe('the stretchtext switch', () => {
     const uiStyle = await mountReply($, FULLSCREEN, 'A {{b|c}}.')
     expect(await textIn(uiStyle)).toBe('A b.')
     await uiStyle.unmount()
+
+    const offWithStyle = await runStretch($, 'off')
+    expect(offWithStyle.text).toContain('cc-stretch:stretchtext is still selected')
+    expect(offWithStyle.text).toContain('/output-style default')
   })
 })
