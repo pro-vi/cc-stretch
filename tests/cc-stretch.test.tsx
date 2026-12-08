@@ -6,7 +6,7 @@ import { durationOf, FAST_MS, grow, motionOf } from '../hooks/grow'
 import { contrastOn } from '../hooks/contrast'
 import { GUIDE, takesTrialGuide } from '../hooks/guide'
 import { DEFAULT_LOOK, lookOf, marksSetting } from '../hooks/look'
-import { asArriving, foldArrow, frameAsMarkdown, hrefAt, layout, leadInOf, link, linkAt, namesOf, sectionOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
+import { asArriving, foldArrow, frameAsMarkdown, gutterOf, hrefAt, layout, leadInOf, link, linkAt, namesOf, sectionOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
 import { closeAfter, hideLongForms, newStreamState, paragraphsOf, parse, stretches } from '../hooks/parse'
 import type { Stretch } from '../hooks/parse'
 import Reply from '../hooks/reply'
@@ -3054,10 +3054,82 @@ describe('fold arrows', () => {
     }
   })
 
-  test('withCloser separates the closer after a GFM table without leading pipes', async () => {
-    const table = 'Metric | Value\n--- | ---\nReproductions | 2'
-    expect(withCloser(table, '«', '\n\n')).toBe(`${table}\n\n«`)
-    expect(withCloser('Run `a | b`.', '«', '\n\n')).toBe('Run `a | b`. «')
+  test('withCloser separates the closer after GFM table variants and skips interrupted or non-table endings', async () => {
+    for (const table of [
+      'Metric | Value\n--- | ---\nReproductions | 2',
+      '> | a | b |\n> | --- | --- |\n> | 1 | 2 |',
+      'a | b\n- | -\n1 | 2',
+      'a | b\n--- | ---',
+      'a |\n--- |\n1 |',
+      'a | b\n--- | ---\nc\\\\|d',
+      'a | b\n--- | ---\n1 | 2\nplain',
+    ]) {
+      expect(withCloser(table, '«', '\n\n')).toBe(`${table}\n\n«`)
+    }
+    for (const nonTable of [
+      'Run `a | b`.',
+      'a | b\n--- | ---\n# x | y',
+      'a | b\n--- | ---\n- x | y',
+      'a | b\n--- | ---\n> quote | bar',
+      '```\na | b\n--- | ---\nx | y',
+      '--- | ---\n1 | 2',
+    ]) {
+      expect(withCloser(nonTable, '«', '\n\n')).toBe(`${nonTable} «`)
+    }
+  })
+
+  test('drag-copying a framed fenced code block or table omits the synthetic two-space fold gutter', async ($, on) => {
+    const copies = clipboard(on)
+    const code = '{{Snippet.|```py\ndef f():\n  return 1\n```}}'
+    const uiCode = await mountReply($, FULLSCREEN, code)
+    await pressOn(uiCode, 'Snippet.')
+    await uiCode.advance(2000)
+    const codeRows = await rowsOf(uiCode)
+    expect(codeRows[0]).toBe('▾   def f():')
+    expect(codeRows[1]).toBe('      return 1')
+    await drag(uiCode, { x: 2, y: 0 }, { x: 20, y: 1 })
+    expect(copies.at(-1)).toBe('  def f():\n    return 1')
+    await uiCode.unmount()
+
+    const tbl = '{{Table.|| A | B |\n| - | - |\n| 1 | 2 |}}'
+    const uiTbl = await mountReply($, FULLSCREEN, tbl)
+    await pressOn(uiTbl, 'Table.')
+    await uiTbl.advance(2000)
+    const tblRows = await rowsOf(uiTbl)
+    expect(tblRows[0]).toMatch(/^▾ ┌/)
+    expect(tblRows[1]).toMatch(/^  │ A/)
+    await drag(uiTbl, { x: 2, y: 0 }, { x: 20, y: 4 })
+    const copiedTbl = copies.at(-1) ?? ''
+    const copiedLines = copiedTbl.split('\n')
+    expect(copiedLines.length).toBe(5)
+    for (const line of copiedLines) expect(line).toMatch(/^[┌│├└]/)
+    await uiTbl.unmount()
+  })
+
+  test('framed multi-line lists and blockquotes stay gutter-aligned across lines and skip leading blank lines', async () => {
+    const gutter = { isOpen: true, link: { action: 'close' as const, key: 's' } }
+    const textOf = (row: ReturnType<typeof layout>[number]) => row.map(run => run.text).join('')
+
+    const listRows = layout('- item 1\n- item 2\n\nAfter', 40, gutter)
+    expect(textOf(listRows[0]!)).toMatch(/^▾ .*item 1/)
+    expect(textOf(listRows[1]!)).toMatch(/^  .*item 2/)
+    expect(gutterOf(listRows[1]!)).toBe(2)
+    expect(textOf(listRows.at(-1)!)).toBe('After')
+    expect(gutterOf(listRows.at(-1)!)).toBe(0)
+
+    const quoteRows = layout('> line 1\n> line 2\n\nAfter', 40, gutter)
+    expect(textOf(quoteRows[0]!)).toMatch(/^▾ .*line 1/)
+    expect(textOf(quoteRows[1]!)).toMatch(/^  .*line 2/)
+    expect(gutterOf(quoteRows[1]!)).toBe(2)
+    expect(textOf(quoteRows.at(-1)!)).toBe('After')
+    expect(gutterOf(quoteRows.at(-1)!)).toBe(0)
+
+    const leadBlank = layout('\n## Title\n\nBody', 40, gutter)
+    expect(textOf(leadBlank[0]!)).toBe('')
+    expect(textOf(leadBlank[1]!)).toBe('▾ Title')
+    expect(linkAt(leadBlank, 0, 1)?.action).toBe('close')
+    expect(linkAt(leadBlank, 1, 1)?.action).toBe('close')
+    expect(textOf(leadBlank.at(-1)!)).toBe('Body')
   })
 })
 
@@ -3102,6 +3174,7 @@ describe('the stretchtext switch', () => {
 
     const off = await runStretch($, 'off')
     expect(off.text).toContain('Stretchtext off')
+    expect(off.text).toContain('already sent the guide')
     expect(off.text).toContain('system-prompt snapshot')
     expect(off.text).not.toContain('Claude gets no stretch rules')
     expect((await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'] })).sections).toEqual([])

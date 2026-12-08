@@ -36,10 +36,17 @@ export type Continuation = { join: string; lead: number }
 
 // The rows a line wrapped onto, so a copy of several rows gives back the line as written.
 const continuations = new WeakMap<Row, Continuation>()
+// Synthetic fold-gutter cell width prepended to rows of a framed first block, kept outside selection/copy.
+const gutterLeads = new WeakMap<Row, number>()
 
 /** How `row` continues the row before it, if a line wrapped onto it. */
 export function continuationOf(row: Row): Continuation | undefined {
   return continuations.get(row)
+}
+
+/** Synthetic fold-gutter width at the start of `row` (`0` when not framed by a fold gutter). */
+export function gutterOf(row: Row): number {
+  return gutterLeads.get(row) ?? 0
 }
 
 // Noncharacters frame a pressable phrase, a tinted word or an arriving word in composed text: Unicode
@@ -155,8 +162,84 @@ export type FoldGutter = { isOpen: boolean; link?: { action: Action; key: string
 // A line that starts with a whole-paragraph stretch's arrow, pressable or not: wrapped rows align
 // under the words after the arrow (for direct callers passing `foldArrow(...)`).
 const FOLD_LINE = /^\s*(?:\ufdd0[^\ufdd1]*\ufdd1[^\ufdd1]*\ufdd1)?[▸▾] /
-const GFM_TABLE_DELIM = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/
-const UNESCAPED_PIPE = /(^|[^\\])\|/
+const GFM_TABLE_DELIM = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/
+const GFM_TABLE_BREAKER = /^ {0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d{1,9}[.)]\s)/
+const UNESCAPED_PIPE = /(?:^|[^\\])(?:\\\\)*\|/
+
+function stripQuotes(line: string): { depth: number; body: string } {
+  let rest = line
+  let depth = 0
+  for (;;) {
+    const match = /^ {0,3}> ?(.*)$/.exec(rest)
+    if (match === null) return { depth, body: rest }
+    depth += 1
+    rest = match[1] ?? ''
+  }
+}
+
+function gfmTableColumns(row: string): number {
+  let s = row.trim()
+  if (s.startsWith('|')) s = s.slice(1)
+  if (/(?:^|[^\\])(?:\\\\)*\|$/.test(s)) s = s.slice(0, -1)
+  let cols = 1
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === '\\') {
+      i += 1
+      continue
+    }
+    if (s[i] === '|') cols += 1
+  }
+  return cols
+}
+
+function endsInGfmTable(lines: readonly string[]): boolean {
+  let fence: { marker: string; depth: number } | undefined
+  let inTableDepth: number | undefined
+  let prevHeader: { depth: number; cols: number } | undefined
+  let lastLine = ''
+  for (const raw of lines) {
+    lastLine = raw
+    const { depth, body } = stripQuotes(raw)
+    if (fence !== undefined) {
+      if (depth === fence.depth && closesFence(body, fence.marker)) fence = undefined
+      inTableDepth = undefined
+      prevHeader = undefined
+      continue
+    }
+    const open = openingFence(body)
+    if (open !== undefined) {
+      fence = { marker: open, depth }
+      inTableDepth = undefined
+      prevHeader = undefined
+      continue
+    }
+    if (body.trim() === '') {
+      inTableDepth = undefined
+      prevHeader = undefined
+      continue
+    }
+    if (inTableDepth !== undefined) {
+      if (depth === inTableDepth && !GFM_TABLE_BREAKER.test(body) && !isRule(body)) continue
+      inTableDepth = undefined
+    }
+    if (
+      prevHeader !== undefined &&
+      prevHeader.depth === depth &&
+      UNESCAPED_PIPE.test(body) &&
+      GFM_TABLE_DELIM.test(body) &&
+      gfmTableColumns(body) === prevHeader.cols
+    ) {
+      inTableDepth = depth
+      prevHeader = undefined
+      continue
+    }
+    prevHeader =
+      UNESCAPED_PIPE.test(body) && !GFM_TABLE_BREAKER.test(body) && !isRule(body)
+        ? { depth, cols: gfmTableColumns(body) }
+        : undefined
+  }
+  return inTableDepth !== undefined || (fence === undefined && TABLE_ROW.test(lastLine))
+}
 
 /**
  * The stretch a paragraph is made of, when it holds nothing else but white space and is drawn as a
@@ -442,29 +525,22 @@ export function withoutStretch(open: readonly string[], key: string): string[] {
 export function withCloser(long: string, closer: string, gap: string): string {
   const trimmed = long.trimEnd()
   const lines = trimmed.split('\n').map(raw => lineOf(raw).text)
-  const last = lines.at(-1) ?? ''
-  if (TABLE_ROW.test(last)) return `${trimmed}${gap}${closer}`
-  if (UNESCAPED_PIPE.test(last)) {
-    for (let i = lines.length - 2; i >= 0; i -= 1) {
-      const line = lines[i] ?? ''
-      if (line.trim() === '') break
-      if (GFM_TABLE_DELIM.test(line)) return `${trimmed}${gap}${closer}`
-    }
-  }
-  return closeAfter(long, closer, gap)
+  return endsInGfmTable(lines) ? `${trimmed}${gap}${closer}` : closeAfter(long, closer, gap)
 }
 
 /**
  * The rows `text` takes in a region `columns` cells wide. When `gutter` is given, the first
- * markdown block is laid out two cells narrower and framed beside the two-cell fold gutter (`▸ ` /
- * `▾ ` on row 0, two spaces on any remaining rows of that first block) so block syntax stays on row
- * 0 without shifting shared words downward or losing the gutter's second clickable cell.
+ * non-blank markdown block (paragraph line, heading, rule, consecutive list items, consecutive
+ * blockquote lines, fenced code block, or table) is laid out two cells narrower and framed beside
+ * the two-cell fold gutter (`▸ ` / `▾ ` on its first row, two spaces on its remaining rows, marked
+ * in `gutterLeads` so selection and copy omit the synthetic gutter).
  */
 export function layout(text: string, columns: number, gutter?: FoldGutter): Row[] {
   const width = Math.max(10, columns)
   const rows: Row[] = []
   let inFirstBlock = gutter !== undefined
   let firstRow = true
+  let firstBlockKind: 'list' | 'quote' | undefined
   const gutterRun = (): Run => ({
     text: `${foldGlyph(gutter?.isOpen === true)} `,
     ...(gutter?.link !== undefined && { link: { ...gutter.link, isFold: true } }),
@@ -476,12 +552,16 @@ export function layout(text: string, columns: number, gutter?: FoldGutter): Row[
     }
     for (const row of blockRows) {
       const framed: Row = [firstRow ? gutterRun() : { text: '  ' }, ...row]
+      if (!firstRow) gutterLeads.set(framed, 2)
       firstRow = false
       const cont = continuations.get(row)
       if (cont !== undefined) continuations.set(framed, { join: cont.join, lead: cont.lead + 2 })
       rows.push(framed)
     }
-    if (endsBlock) inFirstBlock = false
+    if (endsBlock) {
+      inFirstBlock = false
+      firstBlockKind = undefined
+    }
   }
   const rowWidth = () => (inFirstBlock ? Math.max(8, width - 2) : width)
   let fence: string | undefined
@@ -495,6 +575,10 @@ export function layout(text: string, columns: number, gutter?: FoldGutter): Row[
   for (const marked of text.split('\n')) {
     const line = lineOf(marked)
     if (fence === undefined && TABLE_ROW.test(line.text)) {
+      if (firstBlockKind !== undefined) {
+        inFirstBlock = false
+        firstBlockKind = undefined
+      }
       table.push(line)
       continue
     }
@@ -510,8 +594,31 @@ export function layout(text: string, columns: number, gutter?: FoldGutter): Row[
     }
     const marker = openingFence(line.text)
     if (marker !== undefined) {
+      if (firstBlockKind !== undefined) {
+        inFirstBlock = false
+        firstBlockKind = undefined
+      }
       fence = marker
       continue
+    }
+    if (inFirstBlock && firstRow && line.text.trim() === '') {
+      rows.push([])
+      continue
+    }
+    if (inFirstBlock) {
+      const kind = LIST_ITEM.test(line.text) ? 'list' : QUOTE.test(line.text) ? 'quote' : undefined
+      if (firstBlockKind !== undefined) {
+        if (kind === firstBlockKind) {
+          push(rowsOf(line, rowWidth()), false)
+          continue
+        }
+        inFirstBlock = false
+        firstBlockKind = undefined
+      } else if (kind !== undefined) {
+        firstBlockKind = kind
+        push(rowsOf(line, rowWidth()), false)
+        continue
+      }
     }
     push(rowsOf(line, rowWidth()), true)
   }

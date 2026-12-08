@@ -2,7 +2,7 @@ import type { ClientModule, ClientPointerEvent, ClientSurface, TextProps } from 
 
 import { durationOf, grow } from './grow'
 import type { Motion } from './grow'
-import { continuationOf, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, sectionOf, targetsIn, tint, widthOf, withCloser, withLeadIns, withoutStretch } from './layout'
+import { continuationOf, gutterOf, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, sectionOf, targetsIn, tint, widthOf, withCloser, withLeadIns, withoutStretch } from './layout'
 import type { Action, FoldGutter, OpenedStretch, Row, Run } from './layout'
 import { isLinkable, parse } from './parse'
 import { DEFAULT_LOOK, drawsHighlight, lookProps } from './look'
@@ -439,7 +439,7 @@ function wordAround(cells: WordCell[], hit: number): [number, number] | undefine
  */
 function columnsOf(y: number, row: Row, { from, to }: { from: Cell; to: Cell }): [number, number] | undefined {
   if (y < from.y || y > to.y) return undefined
-  const lead = continuationOf(row)?.lead ?? 0
+  const lead = Math.max(continuationOf(row)?.lead ?? 0, gutterOf(row))
   return [Math.max(y === from.y ? from.x : 0, lead), y === to.y ? to.x : Number.POSITIVE_INFINITY]
 }
 

@@ -86,8 +86,9 @@ never lose your place.
 - **Session switch and motion.** Run `/cc-stretch:stretch [on|off]` to switch stretchtext for the
   current session: `off` draws every stretch open and stops new plugin guide injection. If
   `cc-stretch:stretchtext` is selected, Claude Code keeps sending that output style until you run
-  `/output-style default`; under the default style after turn 1, Claude Code's system-prompt
-  snapshot (as of 2.1.339) keeps an earlier guide until a new session unless snapshots are disabled.
+  `/output-style default`; under any other output style, once a guide has been sent in the session,
+  Claude Code's system-prompt snapshot (as of 2.1.339) keeps sending it until a new session unless
+  snapshots are disabled.
   In `/plugin`'s Configure options, `startOn` (default `true`) controls whether new sessions start
   on, and `motion` sets how stretches open and close: `grow` (default, 0.45–1.4 s), `fast` (0.2 s),
   or `instant`.
