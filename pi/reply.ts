@@ -7,30 +7,43 @@ import { drawBlock, drawBlockPlain, isOpenableBlock, type ReplyState } from './b
 /** The same left padding as pi's own assistant text. */
 const PADDING_X = 1
 
+/** Ownership state of a mounted reply entry before and after session reconciliation. */
+export type Ownership = 'pending' | 'owned' | 'unowned'
+
+/** Per-entry storage of the width where this view last rendered while owning native's blank cache. */
+export type WidthSlot = { get: () => number | undefined; set: (width: number | undefined) => void }
+
 export function replyComponent(
   state: ReplyState,
   isEnabled: () => boolean = () => true,
-  isOwned: () => boolean = () => true,
+  ownership: () => Ownership = () => 'owned',
+  widthSlot?: WidthSlot,
 ): Component {
-  return new ReplyView(state, isEnabled, isOwned)
+  return new ReplyView(state, isEnabled, ownership, widthSlot)
 }
 
 /**
- * Wraps the blocks of one reply entry. While `isOwned()` holds, this component is the sole renderer
- * of the reply (folded/open when enabled, plain open when disabled). If a duplicate unowned reply
- * later hands the text back to Pi's native Markdown renderer, this component keeps drawing plain at
- * the width where native Markdown cached its blank output, then yields permanently (`[]`) as soon
- * as a width change or invalidation forces native Markdown to re-transform.
+ * Wraps the blocks of one reply entry. Before session ownership is reconciled (`'pending'`), it
+ * draws nothing without permanently handing back (so a render before `session_start` cannot orphan
+ * an owned entry on `/reload`, `/resume`, `/fork`, or `/import`). While `'owned'`, this component
+ * is the sole renderer of the reply (folded/open when enabled, plain open when disabled). If a
+ * duplicate unowned reply later moves the text to `'unowned'`, this component keeps drawing plain
+ * at the width where native Markdown cached its blank output (even across Ctrl+O
+ * `CustomEntryComponent` rebuilds via `widthSlot`), then yields permanently (`[]`) as soon as a
+ * width change or invalidation forces native Markdown to re-transform.
  */
 class ReplyView implements Component {
   private readonly container = new Container()
   private lastOwnedWidth: number | undefined
   private handedBack = false
-  private readonly isOwned: () => boolean
+  private readonly ownership: () => Ownership
+  private readonly widthSlot: WidthSlot | undefined
 
-  constructor(state: ReplyState, isEnabled: () => boolean, isOwned: () => boolean) {
-    this.isOwned = isOwned
-    const interactive = () => !this.handedBack && this.isOwned() && isEnabled()
+  constructor(state: ReplyState, isEnabled: () => boolean, ownership: () => Ownership, widthSlot?: WidthSlot) {
+    this.ownership = ownership
+    this.widthSlot = widthSlot
+    this.lastOwnedWidth = widthSlot?.get()
+    const interactive = () => !this.handedBack && this.ownership() === 'owned' && isEnabled()
     state.blocks.forEach((block, index) => {
       if (index > 0) this.container.addChild(new Spacer(1))
       this.container.addChild(
@@ -41,26 +54,36 @@ class ReplyView implements Component {
     })
   }
 
+  private handBack(): void {
+    this.handedBack = true
+    this.lastOwnedWidth = undefined
+    this.widthSlot?.set(undefined)
+  }
+
   render(width: number): string[] {
     if (this.handedBack) return []
-    if (!this.isOwned()) {
-      if (this.lastOwnedWidth === undefined || width !== this.lastOwnedWidth) {
-        this.handedBack = true
+    const mode = this.ownership()
+    if (mode === 'pending') return []
+    if (mode === 'unowned') {
+      const blankWidth = this.widthSlot?.get() ?? this.lastOwnedWidth
+      if (blankWidth === undefined || width !== blankWidth) {
+        this.handBack()
         return []
       }
     } else {
       this.lastOwnedWidth = width
+      this.widthSlot?.set(width)
     }
 
     return this.container.render(width)
   }
 
   handleMouse(event: TuiMouseEvent) {
-    return this.handedBack || !this.isOwned() ? undefined : this.container.handleMouse?.(event)
+    return this.handedBack || this.ownership() !== 'owned' ? undefined : this.container.handleMouse?.(event)
   }
 
   invalidate(): void {
-    if (!this.isOwned()) this.handedBack = true
+    if (this.ownership() === 'unowned') this.handBack()
     this.container.invalidate()
   }
 }

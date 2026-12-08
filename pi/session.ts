@@ -55,38 +55,45 @@ export function ownableTextParts(parts: readonly MessagePart[], isOpenableText: 
 }
 
 /**
- * Splits trimmed openable reply texts on `branch` into `owned` (every assistant occurrence is
- * paired with a custom `stretch-reply` entry) and `unowned` (at least one assistant occurrence has
- * no custom entry, so Pi's text-only markdown transformer must keep rendering all occurrences
- * natively to avoid hiding unowned text).
+ * Pairs each custom `stretch-reply` entry strictly with the immediately following `assistant`
+ * message on the same turn (matching pi 0.87.1, where `message_end` appends custom entries right
+ * before persisting the assistant message). Orphan custom entries never pair across another
+ * message or user prompt. Any text with at least one unpaired assistant occurrence is placed in
+ * `unowned` so Pi's text-only markdown transformer keeps rendering all occurrences natively.
  */
 export function ownershipOf(
   branch: readonly Entry[],
   isOpenableText: (text: string) => boolean,
 ): { owned: Set<string>; unowned: Set<string> } {
-  const replyCounts = new Map<string, number>()
-  const assistantCounts = new Map<string, number>()
+  const owned = new Set<string>()
+  const unowned = new Set<string>()
+  const pendingReplies = new Map<string, number>()
+
   for (const entry of branch) {
     if (isReply(entry)) {
       const key = entry.data.text.trim()
-      replyCounts.set(key, (replyCounts.get(key) ?? 0) + 1)
-    } else if (isAssistant(entry) && Array.isArray(entry.message?.content)) {
-      for (const part of entry.message.content) {
-        if (part.type === 'text' && typeof part.text === 'string' && isOpenableText(part.text)) {
-          const key = part.text.trim()
-          assistantCounts.set(key, (assistantCounts.get(key) ?? 0) + 1)
+      pendingReplies.set(key, (pendingReplies.get(key) ?? 0) + 1)
+      continue
+    }
+    if (isAssistant(entry)) {
+      const content = Array.isArray(entry.message?.content) ? entry.message.content : []
+      for (const part of content) {
+        if (part.type !== 'text' || typeof part.text !== 'string' || !isOpenableText(part.text)) continue
+        const key = part.text.trim()
+        const avail = pendingReplies.get(key) ?? 0
+        if (avail > 0) {
+          if (avail === 1) pendingReplies.delete(key)
+          else pendingReplies.set(key, avail - 1)
+          if (!unowned.has(key)) owned.add(key)
+        } else {
+          owned.delete(key)
+          unowned.add(key)
         }
       }
+      pendingReplies.clear()
+      continue
     }
-  }
-  const owned = new Set<string>()
-  const unowned = new Set<string>()
-  for (const [key, count] of replyCounts) {
-    if (count >= (assistantCounts.get(key) ?? 0)) owned.add(key)
-    else unowned.add(key)
-  }
-  for (const [key, count] of assistantCounts) {
-    if (count > (replyCounts.get(key) ?? 0)) unowned.add(key)
+    if (isPrompt(entry)) pendingReplies.clear()
   }
   return { owned, unowned }
 }

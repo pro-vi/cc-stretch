@@ -24,6 +24,10 @@ export default function (pi: ExtensionAPI) {
    */
   let owned = new Set<string>()
   let unowned = new Set<string>()
+  /** True once ownership has been reconciled for the current session load (or first message_end). */
+  let isReconciled = false
+  /** Width where each mounted entry last rendered while owned, preserved across Ctrl+O rebuilds. */
+  const lastOwnedWidths = new Map<string, number>()
   let enabled = true
 
   const isOwnedText = (text: string) => {
@@ -40,11 +44,17 @@ export default function (pi: ExtensionAPI) {
     unowned.add(key)
   }
 
-  const branchOf = (ctx: ExtensionContext) => ctx.sessionManager.getBranch() as readonly Entry[]
+  /** Context-visible entries Pi actually renders (post-compaction), falling back to `getBranch()`. */
+  const visibleEntriesOf = (ctx: ExtensionContext): readonly Entry[] =>
+    (typeof ctx.sessionManager.buildContextEntries === 'function'
+      ? ctx.sessionManager.buildContextEntries()
+      : ctx.sessionManager.getBranch()) as readonly Entry[]
   const reconcile = (ctx: ExtensionContext) => {
-    const next = ownershipOf(branchOf(ctx), hasOpenable)
+    const next = ownershipOf(visibleEntriesOf(ctx), hasOpenable)
     owned = next.owned
     unowned = next.unowned
+    isReconciled = true
+    lastOwnedWidths.clear()
   }
 
   const stateOf = (entry: ReplyEntry): ReplyState => {
@@ -66,11 +76,27 @@ export default function (pi: ExtensionAPI) {
   })
 
   // Mount owned entries even while disabled (drawing plain open) so `/tree` rebuilds while off keep
-  // their component ready if `/stretch on` is later run.
+  // their component ready if `/stretch on` is later run. Also mount before `session_start` runs
+  // (`!isReconciled`), because pi 0.87.1 calls `rebuildChatFromMessages()` before emitting
+  // `session_start` on `/reload`, `/resume`, `/fork`, and `/import` (an unowned entry yields `[]`
+  // on its first render once reconciled), and keep a demoted entry mounted across Ctrl+O rebuilds
+  // while `lastOwnedWidths` remembers native's cached blank width.
   pi.registerEntryRenderer<ReplyData>(REPLY, entry => {
-    if (!isReply(entry) || !isOwnedText(entry.data.text)) return undefined
+    if (!isReply(entry)) return undefined
     const key = entry.data.text.trim()
-    return replyComponent(stateOf(entry), () => enabled, () => owned.has(key) && !unowned.has(key))
+    if (isReconciled && !isOwnedText(key) && !lastOwnedWidths.has(entry.id)) return undefined
+    return replyComponent(
+      stateOf(entry),
+      () => enabled,
+      () => (!isReconciled ? 'pending' : owned.has(key) && !unowned.has(key) ? 'owned' : 'unowned'),
+      {
+        get: () => lastOwnedWidths.get(entry.id),
+        set: width => {
+          if (width === undefined) lastOwnedWidths.delete(entry.id)
+          else lastOwnedWidths.set(entry.id, width)
+        },
+      },
+    )
   })
 
   pi.on('session_start', (_event, ctx) => {
@@ -90,10 +116,13 @@ export default function (pi: ExtensionAPI) {
     states.clear()
     owned.clear()
     unowned.clear()
+    lastOwnedWidths.clear()
+    isReconciled = false
   })
 
   pi.on('message_end', (event, ctx) => {
     if (event.message.role !== 'assistant') return
+    if (!isReconciled) reconcile(ctx)
     const content = event.message.content
     const openable = content.filter((part): part is { type: 'text'; text: string } => part.type === 'text' && hasOpenable(part.text))
     if (openable.length === 0) return
@@ -119,7 +148,9 @@ export default function (pi: ExtensionAPI) {
     }
     if (!enabled) return
 
-    const replies = unreportedReplies(branchOf(ctx)).map(stateOf)
+    const replies = unreportedReplies(visibleEntriesOf(ctx))
+      .filter(entry => isOwnedText(entry.data.text))
+      .map(stateOf)
     const note = noteOf(
       replies.flatMap(reply => reply.opened()),
       replies.flatMap(reply => reply.unopened()),
@@ -145,7 +176,9 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify(enabled ? 'Stretchtext on for this session.' : 'Stretchtext off: replies show open until turned back on.', 'info')
         return
       }
-      const replies = newestReplies(branchOf(ctx)).map(stateOf)
+      const replies = newestReplies(visibleEntriesOf(ctx))
+        .filter(entry => isOwnedText(entry.data.text))
+        .map(stateOf)
       if (action === 'status') {
         const stretchCount = replies.reduce((sum, reply) => sum + reply.opened().length + reply.unopened().length, 0)
         ctx.ui.notify(`Stretchtext is ${enabled ? 'on' : 'off'} (${stretchCount} stretch(es) in the newest stretched turn).`, 'info')

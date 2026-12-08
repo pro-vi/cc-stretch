@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { blocksOf, drawBlock, drawBlockPlain, drawPlain, hasOpenable, isOpenableBlock, noteOf, ReplyState } from './blocks.ts'
+import { blocksOf, drawBlock, drawBlockPlain, drawPlain, endsInTable, hasOpenable, isOpenableBlock, noteOf, ReplyState } from './blocks.ts'
 
 const REPLY = [
   'The cache keeps each response for 10 minutes.',
@@ -77,6 +77,44 @@ test('the closer stands apart from a long form that ends in a GFM table with or 
   assert.ok(drawBlock(blocksOf(withTrailing)[0]!, true).endsWith('| Reproductions | 2 |\n\n«'))
   assert.ok(drawBlock(blocksOf(pipeLessOuter)[0]!, true).endsWith('Reproductions | 2\n\n«'))
   assert.equal(drawBlock(blocksOf(inlineCodePipe)[0]!, true), '« Run `a | b`. «')
+})
+
+test('endsInTable handles GFM variants and rejects interrupted or non-table trailing lines', () => {
+  const positives = [
+    '> | a | b |\n> | --- | --- |\n> | 1 | 2 |',
+    '> a | b\n> --- | ---\n> 1 | 2',
+    'a | b\n- | -\n1 | 2',
+    'a | b\n-- | --\n1 | 2',
+    'a | b\n--- | ---',
+    'a |\n--- |\n1 |',
+    '| a\n| ---\n| 1',
+    'a | b\n--- | ---\nc\\\\|d',
+    'a\\\\|b\n--- | ---\n1 | 2',
+    'a | b\n--- | ---\n1 | 2\nplain',
+    'a | b\n--- | ---\n1 \\| 2',
+  ]
+  for (const sample of positives) {
+    assert.equal(endsInTable(sample), true, `expected table: ${JSON.stringify(sample)}`)
+    const open = drawBlock(blocksOf(`{{Summary.|${sample}}}`)[0]!, true)
+    assert.ok(open.startsWith('«\n\n'), `expected separated opener for ${JSON.stringify(sample)}: ${JSON.stringify(open)}`)
+    assert.ok(open.endsWith('\n\n«'), `expected separated closer for ${JSON.stringify(sample)}: ${JSON.stringify(open)}`)
+  }
+
+  const negatives = [
+    'a | b\n--- | ---\n# x | y',
+    'a | b\n--- | ---\n- x | y',
+    'a | b\n--- | ---\n> quote | bar',
+    'a | b\n--- | ---\n---',
+    '```\na | b\n--- | ---\nx | y',
+    '--- | ---\n1 | 2',
+    '| just a pipe',
+    'a \\| b\n--- | ---\n1 | 2',
+    'a | b\n--- | --- | ---\n1 | 2',
+    'a\n---',
+  ]
+  for (const sample of negatives) {
+    assert.equal(endsInTable(sample), false, `expected non-table: ${JSON.stringify(sample)}`)
+  }
 })
 
 test('the first closer stands apart from a long form that starts with a list or a code fence', () => {

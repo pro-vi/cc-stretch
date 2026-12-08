@@ -56,6 +56,18 @@ test('ownershipOf marks a text unowned whenever an assistant occurrence lacks a 
   const repeatedWhileOff = ownershipOf([prompt('p1'), reply('{{A|B}}'), msg('a1', '{{A|B}}'), prompt('p2'), msg('a2', '{{A|B}}')], has)
   assert.deepEqual([...repeatedWhileOff.owned], [])
   assert.deepEqual([...repeatedWhileOff.unowned], ['{{A|B}}'])
+
+  const orphanAcrossPrompt = ownershipOf([prompt('p1'), reply('{{A|B}}'), prompt('p2'), msg('a2', '{{A|B}}')], has)
+  assert.deepEqual([...orphanAcrossPrompt.owned], [])
+  assert.deepEqual([...orphanAcrossPrompt.unowned], ['{{A|B}}'])
+
+  const orphanAcrossAssistant = ownershipOf([prompt('p1'), reply('{{A|B}}'), msg('a1', 'plain'), msg('a2', '{{A|B}}')], has)
+  assert.deepEqual([...orphanAcrossAssistant.owned], [])
+  assert.deepEqual([...orphanAcrossAssistant.unowned], ['{{A|B}}'])
+
+  const droppedBeforeCompaction = ownershipOf([msg('a1', '{{A|B}}')], has)
+  assert.deepEqual([...droppedBeforeCompaction.owned], [])
+  assert.deepEqual([...droppedBeforeCompaction.unowned], ['{{A|B}}'])
 })
 
 test('a session with no stretch reply has none to report', () => {

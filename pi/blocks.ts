@@ -2,7 +2,7 @@
 // A paragraph holding a stretch opens and closes as one block, so a click needs no position inside
 // wrapped text.
 
-import { closeAfter, isOpenable, isRule, openingFence, paragraphsOf, parse, type Segment } from '../hooks/parse.ts'
+import { closeAfter, closesFence, isOpenable, isRule, openingFence, paragraphsOf, parse, type Segment } from '../hooks/parse.ts'
 
 export type Block = {
   segments: Segment[]
@@ -96,21 +96,83 @@ const GAP = '\n\n'
 
 /** A heading, a list item, a quote or a table row: a line that reads as text with a mark before it. */
 const BLOCK_START = /^ {0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d{1,9}[.)]\s|>|\|)/
-const TABLE_DELIM = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/
-const HAS_UNESCAPED_PIPE = /(^|[^\\])\|/
+const UNESCAPED_PIPE = /(?:^|[^\\])(?:\\\\)*\|/
+const TABLE_DELIM = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/
+const TABLE_BREAKER = /^ {0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d{1,9}[.)]\s)/
 
-/** Whether `text` ends on a GFM table row, with or without leading or trailing pipes. */
-function endsInTable(text: string): boolean {
-  const lines = text.trimEnd().split('\n')
-  const last = lines.at(-1) ?? ''
-  if (!HAS_UNESCAPED_PIPE.test(last)) return false
-  if (/^\s*\|/.test(last)) return true
-  for (let i = lines.length - 2; i >= 0; i -= 1) {
-    const line = lines[i] ?? ''
-    if (line.trim() === '') return false
-    if (TABLE_DELIM.test(line)) return true
+function stripQuotes(line: string): { depth: number; body: string } {
+  let rest = line
+  let depth = 0
+  for (;;) {
+    const match = /^ {0,3}> ?(.*)$/.exec(rest)
+    if (match === null) return { depth, body: rest }
+    depth += 1
+    rest = match[1] ?? ''
   }
-  return false
+}
+
+function tableColumns(row: string): number {
+  let s = row.trim()
+  if (s.startsWith('|')) s = s.slice(1)
+  if (/(?:^|[^\\])(?:\\\\)*\|$/.test(s)) s = s.slice(0, -1)
+  let cols = 1
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === '\\') {
+      i += 1
+      continue
+    }
+    if (s[i] === '|') cols += 1
+  }
+  return cols
+}
+
+/** Whether `text` ends inside a GFM §4.10 table (including blockquoted, 1/2-dash, header-only, single-column and pipeless continuation rows). */
+export function endsInTable(text: string): boolean {
+  let fence: { marker: string; depth: number } | undefined
+  let inTableDepth: number | undefined
+  let prevHeader: { depth: number; cols: number } | undefined
+
+  for (const raw of text.trimEnd().split('\n')) {
+    const { depth, body } = stripQuotes(raw)
+    if (fence !== undefined) {
+      if (depth === fence.depth && closesFence(body, fence.marker)) fence = undefined
+      inTableDepth = undefined
+      prevHeader = undefined
+      continue
+    }
+    const open = openingFence(body)
+    if (open !== undefined) {
+      fence = { marker: open, depth }
+      inTableDepth = undefined
+      prevHeader = undefined
+      continue
+    }
+    if (body.trim() === '') {
+      inTableDepth = undefined
+      prevHeader = undefined
+      continue
+    }
+    if (inTableDepth !== undefined) {
+      if (depth === inTableDepth && !TABLE_BREAKER.test(body) && !isRule(body)) continue
+      inTableDepth = undefined
+    }
+    if (
+      prevHeader !== undefined &&
+      prevHeader.depth === depth &&
+      UNESCAPED_PIPE.test(body) &&
+      TABLE_DELIM.test(body) &&
+      tableColumns(body) === prevHeader.cols
+    ) {
+      inTableDepth = depth
+      prevHeader = undefined
+      continue
+    }
+    prevHeader =
+      UNESCAPED_PIPE.test(body) && !TABLE_BREAKER.test(body) && !isRule(body)
+        ? { depth, cols: tableColumns(body) }
+        : undefined
+  }
+  return inTableDepth !== undefined
 }
 
 /**
@@ -118,9 +180,15 @@ function endsInTable(text: string): boolean {
  * line a mark before it would change.
  */
 function markBefore(text: string, mark: string): string {
-  const start = text.replace(/^\s*\n/, '')
-  const first = start.slice(0, (start + '\n').indexOf('\n'))
-  const startsInBlock = BLOCK_START.test(first) || isRule(first) || openingFence(first) !== undefined
+  const start = text.replace(/^(?:[ \t]*\n)+/, '')
+  const nl = start.indexOf('\n')
+  const first = nl < 0 ? start : start.slice(0, nl)
+  const second = nl < 0 ? undefined : start.slice(nl + 1, (start + '\n').indexOf('\n', nl + 1))
+  const startsInBlock =
+    BLOCK_START.test(first) ||
+    isRule(first) ||
+    openingFence(first) !== undefined ||
+    (second !== undefined && endsInTable(`${first}\n${second}`))
 
   return startsInBlock ? `${mark}${GAP}${start}` : `${mark} ${text}`
 }
