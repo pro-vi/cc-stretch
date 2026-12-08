@@ -55,45 +55,73 @@ export function ownableTextParts(parts: readonly MessagePart[], isOpenableText: 
 }
 
 /**
- * Pairs each custom `stretch-reply` entry strictly with the immediately following `assistant`
- * message on the same turn (matching pi 0.87.1, where `message_end` appends custom entries right
- * before persisting the assistant message). Orphan custom entries never pair across another
- * message or user prompt. Any text with at least one unpaired assistant occurrence is placed in
- * `unowned` so Pi's text-only markdown transformer keeps rendering all occurrences natively.
+ * Pairs each custom `stretch-reply` sequence strictly with the immediately following ownable
+ * `assistant` message on the same turn (matching pi 0.87.1, where `message_end` appends custom
+ * entries right before persisting the assistant message). Applies the same `ownableTextParts`
+ * check as live `message_end`, so mixed replies persisted by older builds stay in Pi's native
+ * renderer in source order. Orphan or misordered custom entries and any multi-part message sharing
+ * an unowned text are placed in `unowned` so Pi keeps rendering whole messages natively.
  */
 export function ownershipOf(
   branch: readonly Entry[],
   isOpenableText: (text: string) => boolean,
 ): { owned: Set<string>; unowned: Set<string> } {
-  const owned = new Set<string>()
   const unowned = new Set<string>()
-  const pendingReplies = new Map<string, number>()
+  const pairedMessages: string[][] = []
+  let pendingReplies: string[] = []
+  const dropPending = () => {
+    for (const key of pendingReplies) unowned.add(key)
+    pendingReplies = []
+  }
 
   for (const entry of branch) {
     if (isReply(entry)) {
-      const key = entry.data.text.trim()
-      pendingReplies.set(key, (pendingReplies.get(key) ?? 0) + 1)
+      pendingReplies.push(entry.data.text.trim())
       continue
     }
     if (isAssistant(entry)) {
       const content = Array.isArray(entry.message?.content) ? entry.message.content : []
-      for (const part of content) {
-        if (part.type !== 'text' || typeof part.text !== 'string' || !isOpenableText(part.text)) continue
-        const key = part.text.trim()
-        const avail = pendingReplies.get(key) ?? 0
-        if (avail > 0) {
-          if (avail === 1) pendingReplies.delete(key)
-          else pendingReplies.set(key, avail - 1)
-          if (!unowned.has(key)) owned.add(key)
-        } else {
-          owned.delete(key)
-          unowned.add(key)
+      const ownable = ownableTextParts(content, isOpenableText)?.map(text => text.trim())
+      if (
+        ownable !== undefined &&
+        pendingReplies.length === ownable.length &&
+        ownable.every((key, index) => pendingReplies[index] === key)
+      ) {
+        pairedMessages.push(ownable)
+        pendingReplies = []
+      } else {
+        for (const part of content) {
+          if (part.type === 'text' && typeof part.text === 'string' && isOpenableText(part.text)) {
+            unowned.add(part.text.trim())
+          }
         }
+        dropPending()
       }
-      pendingReplies.clear()
       continue
     }
-    if (isPrompt(entry)) pendingReplies.clear()
+    if (isPrompt(entry)) dropPending()
+  }
+  dropPending()
+
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const keys of pairedMessages) {
+      if (!keys.some(key => unowned.has(key))) continue
+      for (const key of keys) {
+        if (!unowned.has(key)) {
+          unowned.add(key)
+          changed = true
+        }
+      }
+    }
+  }
+
+  const owned = new Set<string>()
+  for (const keys of pairedMessages) {
+    for (const key of keys) {
+      if (!unowned.has(key)) owned.add(key)
+    }
   }
   return { owned, unowned }
 }

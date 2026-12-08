@@ -129,7 +129,12 @@ export default function (pi: ExtensionAPI) {
 
     const ownable = enabled && ctx.mode === 'tui' ? ownableTextParts(content, hasOpenable) : undefined
     if (ownable === undefined || ownable.some(text => unowned.has(text.trim()))) {
-      for (const part of openable) markUnowned(part.text)
+      const next = ownershipOf(
+        [...visibleEntriesOf(ctx), { type: 'message', id: '', message: event.message }],
+        hasOpenable,
+      )
+      for (const part of openable) next.unowned.add(part.text.trim())
+      for (const key of next.unowned) markUnowned(key)
       return
     }
     for (const text of ownable) {

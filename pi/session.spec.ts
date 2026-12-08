@@ -68,6 +68,114 @@ test('ownershipOf marks a text unowned whenever an assistant occurrence lacks a 
   const droppedBeforeCompaction = ownershipOf([msg('a1', '{{A|B}}')], has)
   assert.deepEqual([...droppedBeforeCompaction.owned], [])
   assert.deepEqual([...droppedBeforeCompaction.unowned], ['{{A|B}}'])
+
+  const persistedMixed = ownershipOf([
+    prompt('p1'),
+    reply('{{SECOND|SECOND LONG}}'),
+    {
+      type: 'message',
+      id: 'a1',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'FIRST' },
+          { type: 'text', text: '{{SECOND|SECOND LONG}}' },
+          { type: 'text', text: 'THIRD' },
+        ],
+      },
+    },
+  ], has)
+  assert.deepEqual([...persistedMixed.owned], [])
+  assert.deepEqual([...persistedMixed.unowned], ['{{SECOND|SECOND LONG}}'])
+
+  const persistedThinkingMixed = ownershipOf([
+    prompt('p1'),
+    reply('{{SECOND|SECOND LONG}}'),
+    {
+      type: 'message',
+      id: 'a1',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'reasoning' },
+          { type: 'text', text: '{{SECOND|SECOND LONG}}' },
+        ],
+      },
+    },
+  ], has)
+  assert.deepEqual([...persistedThinkingMixed.owned], [])
+  assert.deepEqual([...persistedThinkingMixed.unowned], ['{{SECOND|SECOND LONG}}'])
+
+  const misorderedMultiPart = ownershipOf([
+    prompt('p1'),
+    reply('{{B|B1}}'),
+    reply('{{A|A1}}'),
+    {
+      type: 'message',
+      id: 'a1',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '{{A|A1}}' },
+          { type: 'text', text: '{{B|B1}}' },
+        ],
+      },
+    },
+  ], has)
+  assert.deepEqual([...misorderedMultiPart.owned], [])
+  assert.deepEqual([...misorderedMultiPart.unowned].sort(), ['{{A|A1}}', '{{B|B1}}'])
+
+  const multiPartDemotedLater = ownershipOf([
+    prompt('p1'),
+    reply('{{B|B1}}'),
+    reply('{{A|A1}}'),
+    {
+      type: 'message',
+      id: 'a1',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '{{B|B1}}' },
+          { type: 'text', text: '{{A|A1}}' },
+        ],
+      },
+    },
+    prompt('p2'),
+    msg('a2', '{{B|B1}}'),
+  ], has)
+  assert.deepEqual([...multiPartDemotedLater.owned], [])
+  assert.deepEqual([...multiPartDemotedLater.unowned].sort(), ['{{A|A1}}', '{{B|B1}}'])
+
+  const orphanAfterOwned = ownershipOf([
+    prompt('p1'),
+    reply('{{A|B}}'),
+    msg('a1', '{{A|B}}'),
+    prompt('p2'),
+    reply('{{A|B}}'),
+    msg('a2', 'plain'),
+  ], has)
+  assert.deepEqual([...orphanAfterOwned.owned], [])
+  assert.deepEqual([...orphanAfterOwned.unowned], ['{{A|B}}'])
+
+  const orderedMultiPart = ownershipOf([
+    prompt('p1'),
+    reply('{{A|A1}}'),
+    reply('{{B|B1}}'),
+    {
+      type: 'message',
+      id: 'a1',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '{{A|A1}}' },
+          { type: 'text', text: '   ' },
+          { type: 'text', text: '{{B|B1}}' },
+        ],
+      },
+    },
+  ], has)
+  assert.deepEqual([...orderedMultiPart.owned], ['{{A|A1}}', '{{B|B1}}'])
+  assert.deepEqual([...orderedMultiPart.unowned], [])
 })
 
 test('a session with no stretch reply has none to report', () => {
