@@ -28,7 +28,7 @@ type Side = 'before' | 'between' | 'after'
 // Punctuation a word carries on either side, cut off it so that `fails` in a short form meets
 // `fails,` in its long form and the comma arrives as the long form's own. Only marks that mean
 // nothing to markdown are cut.
-const LOOSE = '.,;:!?…"\'“”‘’，。、；：？！'
+const LOOSE = '.,;:!?…"\'“”‘’()，。、；：？！（）'
 
 // A mark that pairs with another in markdown, or changes the character after it. The short form's
 // text between two shared words stands among the long form's words while it grows, so where that
@@ -223,8 +223,10 @@ function arrivalsOf(tokens: Token[], shared: ReadonlySet<number>): Map<number, n
   return at
 }
 
-/** `tokens` with the loose punctuation on either side of each word cut off, as words glued to it. */
+/** `tokens` with the loose punctuation on either side of each word cut off, as words glued to it, and plain `name(args` split before `(` so `name` stays anchored while `(args` grows after it. */
 function cut(tokens: Token[]): Token[] {
+  const asWords = (pieces: string[]): Token[] =>
+    pieces.filter(piece => piece !== '').map((piece, i): Token => (i === 0 ? { kind: 'word', text: piece } : { kind: 'word', text: piece, glued: true }))
   return tokens.flatMap((token): Token[] => {
     if (token.kind !== 'word') return [token]
     const { text } = token
@@ -232,9 +234,13 @@ function cut(tokens: Token[]): Token[] {
     let end = text.length
     while (start < end && LOOSE.includes(text.charAt(start))) start++
     while (end > start && LOOSE.includes(text.charAt(end - 1))) end--
-    return [text.slice(0, start), text.slice(start, end), text.slice(end)]
-      .filter(piece => piece !== '')
-      .map((piece, i): Token => (i === 0 ? { kind: 'word', text: piece } : { kind: 'word', text: piece, glued: true }))
+    const mid = text.slice(start, end)
+    const callAt = mid.indexOf('(')
+    const hasOpenMark = callAt > 0 && /[`*~[\]\\<]|(?:^|[^\p{L}\p{N}])_|_(?:$|[^\p{L}\p{N}])/u.test(text.slice(0, start + callAt))
+    if (callAt > 0 && !hasOpenMark && !text.includes('://')) {
+      return [...asWords([text.slice(0, start), mid.slice(0, callAt)]), ...asWords([mid.slice(callAt), text.slice(end)])]
+    }
+    return asWords([text.slice(0, start), mid, text.slice(end)])
   })
 }
 
@@ -357,11 +363,15 @@ function bare(word: string): string {
 }
 
 /**
- * Whether a word of the long form holds a word of the short form: it is that word, or a path that
- * ends in it, as when a file's name grows into where the file is. A URL is not such a path: its last
- * part is not what the reader read.
+ * Whether a word of the long form holds a word of the short form: it is that word, a path that
+ * ends in it, or an identifier followed directly by `(` or `[` (`orders` -> `orders(id)`). A URL is
+ * not such a match: its parts are not what the reader read.
  */
 function holds(have = '', want = ''): boolean {
   // Asked once per cell of the table in anchorsOf, so it builds no string.
-  return have === want || (have.endsWith(want) && have[have.length - want.length - 1] === '/' && !have.includes('://'))
+  if (have === want) return true
+  if (have.includes('://')) return false
+  if (have.endsWith(want) && have[have.length - want.length - 1] === '/') return true
+  const next = have[want.length]
+  return have.startsWith(want) && (next === '(' || next === '[')
 }

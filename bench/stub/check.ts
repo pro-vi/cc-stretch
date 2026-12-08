@@ -44,6 +44,14 @@ function check(name: string, holds: boolean, detail: string) {
   }
 }
 
+const styleRaw = readFileSync(new URL('../../output-styles/stretchtext.md', import.meta.url), 'utf8')
+const styleBody = styleRaw.replace(/^---\n[\s\S]*?\n---\n+/, '').trim()
+check(
+  'output-styles/stretchtext.md keeps coding instructions on and matches hooks/guide.ts byte for byte',
+  /^---\n[\s\S]*?\nkeep-coding-instructions:\s*true\n---\n/.test(styleRaw) && styleBody === GUIDE,
+  styleBody.slice(0, 120),
+)
+
 // A fresh run freezes its inputs and grades every answer.
 const fresh = join(scratch, 'fresh')
 let r = tasks(fresh)

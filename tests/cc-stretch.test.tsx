@@ -1344,6 +1344,42 @@ describe('selecting text', () => {
     await ui.unmount()
   })
 
+  test('holding the second press of a double-click and dragging extends the selection by whole words in either direction', async ($, on) => {
+    const copies = clipboard(on)
+    const ui = await mountReply($, FULLSCREEN)
+    const row = await firstRowOf(ui)
+    const buildAt = { x: row.indexOf('build') + 2, y: 0 }
+    // Press 1 on "build", release; press 2 on "build" held down, drag onto first letter of "fails", then release.
+    await ui.pointer({ type: 'down', ...buildAt, button: 'left', in: FIRST })
+    await ui.pointer({ type: 'up', ...buildAt, button: 'left', in: FIRST })
+    await ui.pointer({ type: 'down', ...buildAt, button: 'left', in: FIRST })
+    await ui.pointer({ type: 'move', x: row.indexOf('fails'), y: 0, button: 'left', in: FIRST })
+    const forwardSelected = (await ui.findAll({ type: 'Text', in: FIRST })).filter(piece => piece.props.inverse === true).map(piece => piece.text).join('')
+    expect(forwardSelected).toBe('build fails')
+    await ui.pointer({ type: 'up', x: row.indexOf('fails'), y: 0, button: 'left', in: FIRST })
+    expect(copies.at(-1)).toBe('build fails')
+
+    // Wait out the double-click window, then double-click "build" and drag left onto "The".
+    const until = performance.now() + 520
+    while (performance.now() < until) continue
+    await ui.pointer({ type: 'down', ...buildAt, button: 'left', in: FIRST })
+    await ui.pointer({ type: 'up', ...buildAt, button: 'left', in: FIRST })
+    await ui.pointer({ type: 'down', ...buildAt, button: 'left', in: FIRST })
+    await ui.pointer({ type: 'move', x: 2, y: 0, button: 'left', in: FIRST })
+    await ui.pointer({ type: 'up', x: 2, y: 0, button: 'left', in: FIRST })
+    expect(copies.at(-1)).toBe('The build')
+    await ui.unmount()
+  })
+
+  test('an identifier that gains call or column parentheses keeps its word anchored while the arguments grow after it', async () => {
+    const short = 'a missing index on orders'
+    const long = parse('a missing index on orders(organization_id, created_at)')
+    const paint = (w: string) => `<${w}>`
+    expect(grow(short, long, 0, s => s.short, paint)).toBe('a missing index on orders')
+    expect(grow(short, long, 0.5, s => s.short, paint)).toBe(asArriving('a missing index on orders<(organization_id,>'))
+    expect(grow(short, long, 1, s => s.short, paint)).toBe('a missing index on orders<(organization_id,> <created_at)>')
+  })
+
   test('a click on a short form still opens its stretch and copies nothing', async ($, on) => {
     const copies = clipboard(on)
     const ui = await mountReply($, FULLSCREEN)
@@ -2014,9 +2050,39 @@ describe('a guide Claude Code never asks for', () => {
     expect(held.said.length).toBe(1)
     expect(held.said[0]).toContain('has not asked this plugin for its writing guide')
     expect(held.said[0]).toContain('managed settings')
+    expect(held.said[0]).toContain('/output-style cc-stretch:stretchtext')
 
     await prompt($, 'ok')
     expect(held.said.length).toBe(1)
+  })
+
+  test('nothing is said on a managed setup once the stretchtext output style is active or the reply already holds a stretch', async ($, on) => {
+    const held = session(on)
+    await prompt($, 'why does CI fail?')
+    held.messages = [
+      { role: 'user', text: 'why does CI fail?', toolUses: [] },
+      { role: 'assistant', text: 'The cache {{is stale|is stale on CI}}.', toolUses: [] },
+    ]
+    await prompt($, 'and?')
+    expect(held.said).toEqual([])
+  })
+
+  test('nothing is said on a managed setup when config.list reports cc-stretch:stretchtext, and prompt.compose does not duplicate it', async ($, on) => {
+    const held = session(on)
+    on('config.list', () => ({
+      value: [{ key: 'outputStyle', label: 'Output style', kind: 'choice', value: 'cc-stretch:stretchtext', provider: { plugin: 'engine', tier: 'core' }, isLocked: false }],
+    }))
+    await prompt($, 'why does CI fail?')
+    held.messages = ASKED
+    await prompt($, 'and?')
+    expect(held.said).toEqual([])
+
+    const composed = await $.prompt.compose({
+      ...COMPOSE,
+      surfaces: ['terminal'],
+      outputStyle: { name: 'cc-stretch:stretchtext', isKeepingCodingInstructions: true },
+    })
+    expect(composed.sections).toEqual([])
   })
 
   for (const surfaces of [['terminal'], []] satisfies RenderSurface[][]) {

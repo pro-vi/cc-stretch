@@ -61,6 +61,8 @@ type DrawnRun = Run & { isLetter?: true; isAfterLetter?: true; isSelected?: true
 
 type Growth = { key: string; isOpening: boolean; progress: number; duration: number }
 type Cell = { x: number; y: number }
+const isSameCell = (a: Cell, b: Cell) => a.x === b.x && a.y === b.y
+const isBeforeCell = (a: Cell, b: Cell) => a.y < b.y || (a.y === b.y && a.x < b.x)
 /**
  * Text the reader dragged across: from the cell the press went down on to the one under the pointer.
  * A word picked by a double-click covers both its ends, even when they are the same cell. `link` is
@@ -68,7 +70,16 @@ type Cell = { x: number; y: number }
  * cell first. `follow` is the web link a ctrl- or alt-press went down on, which its release opens on
  * the same terms.
  */
-type Selection = { anchor: Cell; head: Cell; isDragging: boolean; isWord?: true; link?: Run['link']; follow?: string; hasMoved?: true }
+type Selection = {
+  anchor: Cell
+  head: Cell
+  isDragging: boolean
+  isWord?: true
+  wordOrigin?: { anchor: Cell; head: Cell }
+  link?: Run['link']
+  follow?: string
+  hasMoved?: true
+}
 /**
  * One cell a double-click looks through for a word: what it shows, and where. `startsApart` marks
  * the first cell of a row that no word runs onto from the row before.
@@ -219,7 +230,8 @@ function lettered(rows: Row[], letters: Letters | null): DrawnRun[][] {
  * a Client holds the pointer from a press until its release and the transcript selects nothing
  * meanwhile, so a drag from anywhere, a link included, selects here: the cells it crosses are
  * highlighted, and on release their text goes to the clipboard. A double-click selects here too,
- * taking the URL or word under it at once, except on a short form or a «, which the first click acted on.
+ * taking the URL or word under it, extending word by word on a drag, and copying on release, except on
+ * a short form or a «, which the first click acted on.
  * A ctrl- or alt-click on a web link posts it for the hooks module to open as the button comes up,
  * and a ctrl- or alt-drag from one selects; away from a web link either acts as a plain one.
  */
@@ -252,10 +264,8 @@ function pointer(surface: ClientSurface<State>, event: ClientPointerEvent) {
     presses.set(surface, { ...cell, at, ...(leadInKey !== undefined && { key: leadInKey }) })
     if (word !== undefined) {
       pendingOpens.delete(surface)
-      const picked: Selection = { ...word, isDragging: false, isWord: true }
+      const picked: Selection = { ...word, wordOrigin: word, isDragging: true, isWord: true }
       surface.setState({ ...latest, selection: picked })
-      const text = textIn(shown.laid, picked)
-      if (text !== '') surface.post({ copy: text } satisfies CopyPost)
       return
     }
     if (leadInKey !== undefined) pendingOpens.set(surface, { key: leadInKey, framesLeft: DOUBLE_CLICK_FRAMES, isReleased: false })
@@ -271,7 +281,16 @@ function pointer(surface: ClientSurface<State>, event: ClientPointerEvent) {
   if (selection?.isDragging !== true) return
   if (event.type === 'move') {
     const head = clamped(shown.rows, event)
-    if (head.x === selection.head.x && head.y === selection.head.y) return
+    if (selection.wordOrigin !== undefined) {
+      const under = wordAt(shown.laid, head) ?? { anchor: head, head }
+      const nextAnchor = isBeforeCell(under.anchor, selection.wordOrigin.anchor) ? under.anchor : selection.wordOrigin.anchor
+      const nextHead = isBeforeCell(selection.wordOrigin.head, under.head) ? under.head : selection.wordOrigin.head
+      const moved = selection.hasMoved === true || !isSameCell(nextAnchor, selection.wordOrigin.anchor) || !isSameCell(nextHead, selection.wordOrigin.head)
+      if (isSameCell(nextAnchor, selection.anchor) && isSameCell(nextHead, selection.head) && (selection.hasMoved === true) === moved) return
+      surface.setState({ ...state, selection: { ...selection, anchor: nextAnchor, head: nextHead, ...(moved && { hasMoved: true }) } })
+      return
+    }
+    if (isSameCell(head, selection.head)) return
     surface.setState({ ...state, selection: { ...selection, head, hasMoved: true } })
     return
   }
@@ -292,7 +311,9 @@ function pointer(surface: ClientSurface<State>, event: ClientPointerEvent) {
     return
   }
   const text = textIn(shown.laid, selection)
-  if (text !== '' || selection.anchor.x !== selection.head.x || selection.anchor.y !== selection.head.y) presses.delete(surface)
+  if ((selection.isWord !== true || selection.hasMoved === true) && (text !== '' || !isSameCell(selection.anchor, selection.head))) {
+    presses.delete(surface)
+  }
   // A click (a press that moved nowhere) takes a selection down, and so does a release off the
   // paragraph, which as of Claude Code 2.1.302 no leave follows.
   const isOff = event.x < 0 || event.y < 0 || event.x >= surface.columns || event.y >= shown.rows.length
@@ -309,9 +330,8 @@ function clamped(rows: Row[], { x, y }: Cell): Cell {
 
 /** The selection's first and last cells in reading order, both selected; none when it covers no cell. */
 function span({ anchor, head, isWord }: Selection): { from: Cell; to: Cell } | undefined {
-  if (anchor.x === head.x && anchor.y === head.y && isWord !== true) return undefined
-  const isForward = anchor.y < head.y || (anchor.y === head.y && anchor.x < head.x)
-  return isForward ? { from: anchor, to: head } : { from: head, to: anchor }
+  if (isSameCell(anchor, head) && isWord !== true) return undefined
+  return isBeforeCell(anchor, head) ? { from: anchor, to: head } : { from: head, to: anchor }
 }
 
 /**

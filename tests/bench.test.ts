@@ -367,9 +367,11 @@ describe('layout rules', () => {
   }
 
   test('keeps-short-words: the long form keeps the short form’s words in order', async () => {
-    cases('keeps-short-words', {}, ['{{The build fails.|CI is broken by a stale cache.}}', '{{fails on a cache|on a cache it fails}}'], [
+    cases('keeps-short-words', {}, ['{{The build fails.|CI is broken by a stale cache.}}', '{{fails on a cache|on a cache it fails}}', '{{check order|check orders(id)}}'], [
       '{{The build fails on a stale cache.|The CI build fails, about one run in five, on a stale dependency cache keyed only by `package.json`.}}',
       '{{The fix is one line.|The fix is one line: add the lockfile to the key.}}',
+      '{{a missing index on orders|a missing index on orders(organization_id, created_at)}}',
+      '{{a missing index on `orders`|a missing index on `orders(organization_id, created_at)`}}',
     ])
   })
 
@@ -582,6 +584,10 @@ describe('tasks and guide variants', () => {
     }
     expect(reworded('series-copy')).toEqual(['- A short form says what its l'])
     expect(reworded('series-short')).toEqual(['- A short form says what its l', '- To write a long form, copy i'])
+    expect(reworded('copy-or-start')).toEqual(['- To write a long form, copy i'])
+    const verbatimRows = (VARIANTS['start-verbatim'] ?? '').split('\n')
+    expect(verbatimRows.length).toBe(guideRows.length - 1)
+    expect(verbatimRows.some(row => row.startsWith('- Start the long form with the short form: write the short form again'))).toBe(true)
   })
 
   test('variants that replace the closing-block bullet differ from their base in that row alone', async () => {

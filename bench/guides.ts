@@ -126,6 +126,28 @@ const neutralEditGuide = GUIDE.replace('# Stretchtext replies', '# Stretchtext r
 const seriesKeepSumGuide = withClosingGistFirst(
   withLine(GUIDE, AFTER_COPY, '- When a short form sums up items ("two tests and the docs"), keep those exact summing words in the long form and add the specific names beside them rather than replacing them.'),
 )
+/**
+ * Replaces the `copy-then-add` bullet ("do not write the detail as a new sentence") with one line that
+ * lets phrases grow inline when every word stays unchanged and tells full-sentence summaries and closing
+ * blocks to start the long form with the exact short form unchanged.
+ */
+const COPY_OR_START =
+  '- Start the long form with the short form unchanged, or insert words around a short phrase without changing or dropping any word of it; when expanding into multiple sentences, sections or a closing block, always start with the exact short form.'
+const copyOrStartGuide = withReplaced(GUIDE, AFTER_COPY, COPY_OR_START)
+/**
+ * Replaces both `keeps-short-words` and `copy-then-add` with one prefix-first rule: start every long
+ * form with its exact short form unchanged, then write the detail, with the series example aligned to
+ * that rule as well.
+ */
+const SERIES_PREFIX_EXAMPLE =
+  'Example: "{{Next: key the cache on the lockfile; drop the retry; ship on Friday.|Next: key the cache on the lockfile; drop the retry; ship on Friday — keying the CI cache on the lockfile as well as `package.json`, dropping the retry that only hides the stale read, and shipping once CI has passed twice.}}"'
+const START_VERBATIM =
+  '- Start the long form with the short form: write the short form again with no change, so the words on screen stay where they are, then write the detail. Example: "{{The build fails on a stale cache.|The build fails on a stale cache: about one run in five reuses dependencies keyed only by `package.json`.}}"'
+const startVerbatimGuide = GUIDE
+  .replace(SERIES_EXAMPLE, SERIES_PREFIX_EXAMPLE)
+  .split('\n')
+  .flatMap(row => (row.startsWith(AFTER_KEEPS) ? [START_VERBATIM] : row.startsWith(AFTER_COPY) ? [] : [row]))
+  .join('\n')
 const listGuide = withLine(GUIDE, AFTER_SHORTEST, LIST)
 const withoutLengthRule = withReplaced(listGuide, AFTER_SHORTEST, '- Anything the reader must decide or do stays outside every stretch.')
 
@@ -169,6 +191,8 @@ export const VARIANTS: Readonly<Record<string, string>> = {
   'without-reading-note': withoutReadingNoteGuide,
   'neutral-edit': neutralEditGuide,
   'series-keep-sum': seriesKeepSumGuide,
+  'copy-or-start': copyOrStartGuide,
+  'start-verbatim': startVerbatimGuide,
   shortened: SHORTENED,
   'shortened-growth': GROWTH,
   'shortened-growth-words': withReplaced(GROWTH, SHORT_INLINE, SHORT_INLINE_WORDS),

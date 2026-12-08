@@ -45,11 +45,13 @@ const MAIN_SCREEN_NOTE =
   `For clickable stretches, ${FULLSCREEN_HOW}`
 // As of Claude Code 2.1.322 its built-in plugin cc-plugin-sec-default, seated on a machine with
 // managed settings and for a Team or Enterprise account, sends prompt.compose and classic.* past the
-// hooks of every plugin a person installs, so the guide is never added and Claude writes no stretch.
+// hooks of every plugin a person installs, so the guide is never added unless the person picks the
+// plugin's output style (`output-styles/stretchtext.md`).
+const OUTPUT_STYLE = 'cc-stretch:stretchtext'
 const GUIDE_SKIPPED_NOTE =
   'cc-stretch: Claude Code has not asked this plugin for its writing guide, so Claude is not told to write stretches. ' +
   'Claude Code skips that step for the plugins a person installs on a machine with managed settings and on a Team or Enterprise account. ' +
-  "Only the organization's administrator can change that, in its managed settings."
+  `Run /output-style ${OUTPUT_STYLE} to load the stretchtext guide as an output style there, unless an administrator changes that in managed settings.`
 
 // Where the palette setting or the theme setting names a palette, the words a stretch adds are drawn
 // in Claude Code's own theme colours (its 2.1.300 values for warning, autoAccept, planMode and
@@ -496,7 +498,8 @@ export const register: Register = (on, options) => {
   on('prompt.compose', async ($, e, next) => {
     isAwaitingGuideAsk = false
     const composed = await next(e)
-    if (e.surfaces.length === 0) return composed
+    // Where the plugin's output style is active, Claude Code already sends the guide in the system prompt.
+    if (e.surfaces.length === 0 || e.outputStyle?.name === OUTPUT_STYLE) return composed
 
     return {
       sections: [
@@ -527,10 +530,14 @@ export const register: Register = (on, options) => {
     await update($, newestReply, () => '')
     await update($, lettering, () => null)
     // Said once, in a dim line of the transcript that is not sent to Claude (`$.ui.log`, by the plugin
-    // API types that Claude Code 2.1.294 and 2.1.302 wrote).
+    // API types that Claude Code 2.1.294 and 2.1.302 wrote), unless the output style already supplied it.
     if (isAwaitingGuideAsk && replyAtPrompt !== undefined && reply !== '' && reply !== replyAtPrompt) {
       isAwaitingGuideAsk = false
-      $.ui.log(GUIDE_SKIPPED_NOTE)
+      const hasStretch = stretches(parse(reply)).some(isOpenable)
+      const activeStyle = hasStretch
+        ? OUTPUT_STYLE
+        : String((await $.config.list().catch(() => [])).find(row => row.key === 'outputStyle')?.value ?? '')
+      if (activeStyle !== OUTPUT_STYLE) $.ui.log(GUIDE_SKIPPED_NOTE)
     }
     replyAtPrompt = reply
     if (opened.length === 0 && unopened.length === 0) return next(e)

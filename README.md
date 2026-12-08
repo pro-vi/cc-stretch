@@ -125,7 +125,8 @@ never lose your place.
   Code 2.1.302 its transcript selects nothing in it. A drag there is the plugin's: the text it
   crosses is drawn inverse and copied when the button comes up, and it stays within that paragraph.
   A phrase you can open acts when the button comes up too, so a drag that starts on one selects.
-  A double-click there selects and copies the word under it, as Claude Code 2.1.303 does in a
+  A double-click there selects and copies the word under it (and holding the second press while
+  dragging extends the selection word by word), as Claude Code 2.1.303 does in a
   paragraph without a stretch, except that the `#` of an id such as `#12806` stays in the word and
   any full stops after it stay out. In the words before a lone period, a double-click copies a word
   as well, so a single click there opens its stretch half a second later, once no second click
@@ -136,14 +137,15 @@ never lose your place.
   less; you don't pay less.
 - The `{{short|long}}` markup shows as raw text wherever the plugin isn't loaded.
 - On a machine with managed settings, and on a Team or Enterprise account, Claude writes no
-  stretches: replies stay plain. As of Claude Code 2.1.322 its built-in plugin
-  `cc-plugin-sec-default` runs there, and it keeps the system prompt out of reach of every plugin a
-  person installs, so cc-stretch's guide never reaches Claude; a `--debug` log says
-  `prompt.compose bypassed by cc-plugin-sec-default`
-  ([#3](https://github.com/pro-vi/cc-stretch/issues/3)). cc-stretch says so in a dim line, at the
-  prompt after the first reply written that way. It does not send the guide another way, which
-  would go around that control; only the organization's administrator can change it, in its
-  managed settings.
+  stretches by default: as of Claude Code 2.1.322 its built-in plugin `cc-plugin-sec-default` runs
+  there and skips `prompt.compose` and `classic.MessageDisplay` for every plugin a person installs,
+  so cc-stretch's guide never reaches Claude (`prompt.compose bypassed by cc-plugin-sec-default` in
+  `--debug`, [#3](https://github.com/pro-vi/cc-stretch/issues/3)). cc-stretch says so in a dim line
+  at the prompt after the first plain reply, and does not send the guide around that control. Run
+  `/output-style cc-stretch:stretchtext` to load the same stretchtext guide as an output style
+  instead (thanks to @kylesnowschwartz, [#21](https://github.com/pro-vi/cc-stretch/issues/21));
+  while a reply streams there its raw markup shows until the turn finishes, and once drawn its
+  stretches open and close in place as usual.
 - Built on Claude Code's function-hook plugin API, which is early access and changes between
   releases. Checked in the terminal on macOS with Claude Code 2.1.300 to 2.1.302 and 2.1.306, and
   with 2.1.292 to 2.1.294 in cc-stretch 0.1.0; in the Claude desktop app with 2.1.295 in cc-stretch
