@@ -8,7 +8,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { GUIDE } from '../hooks/guide.ts'
 import { drawPlain, hasOpenable, noteOf, ReplyState } from './blocks.ts'
 import { replyComponent } from './reply.ts'
-import { type Entry, isReply, newestReplies, NOTE, REPLY, type ReplyData, type ReplyEntry, unreportedReplies } from './session.ts'
+import { type Entry, isReply, newestReplies, NOTE, ownableTextParts, ownershipOf, REPLY, type ReplyData, type ReplyEntry, unreportedReplies } from './session.ts'
 
 const ACTIONS = ['open', 'close', 'on', 'off', 'status'] as const
 const SECTION_NAME = 'stretchtext'
@@ -17,12 +17,35 @@ export default function (pi: ExtensionAPI) {
   /** What stands open in each reply, by the id of the entry that draws it. Lost when pi restarts. */
   const states = new Map<string, ReplyState>()
   /**
-   * The text of each reply an entry draws, so the transformer leaves that reply's own text blank.
-   * Trimmed, because pi trims a reply's text before it reaches the transformer.
+   * Trimmed texts where every assistant occurrence on the active branch has a paired custom
+   * `stretch-reply` entry (`owned`), versus texts with at least one unowned occurrence (`unowned`).
+   * Because pi 0.87.1's markdown transformer receives only the text string, only unambiguously
+   * owned texts are suppressed in native rendering (in both enabled and disabled modes).
    */
-  const drawnByEntry = new Set<string>()
+  let owned = new Set<string>()
+  let unowned = new Set<string>()
   let enabled = true
-  const markDrawn = (reply: string) => drawnByEntry.add(reply.trim())
+
+  const isOwnedText = (text: string) => {
+    const key = text.trim()
+    return owned.has(key) && !unowned.has(key)
+  }
+  const markOwned = (text: string) => {
+    const key = text.trim()
+    if (!unowned.has(key)) owned.add(key)
+  }
+  const markUnowned = (text: string) => {
+    const key = text.trim()
+    owned.delete(key)
+    unowned.add(key)
+  }
+
+  const branchOf = (ctx: ExtensionContext) => ctx.sessionManager.getBranch() as readonly Entry[]
+  const reconcile = (ctx: ExtensionContext) => {
+    const next = ownershipOf(branchOf(ctx), hasOpenable)
+    owned = next.owned
+    unowned = next.unowned
+  }
 
   const stateOf = (entry: ReplyEntry): ReplyState => {
     const known = states.get(entry.id)
@@ -33,38 +56,56 @@ export default function (pi: ExtensionAPI) {
     return state
   }
 
-  const branchOf = (ctx: ExtensionContext) => ctx.sessionManager.getBranch() as readonly Entry[]
-
   // Single-argument registration checks `messageType` inside context (compatible with pi 0.87.1).
   pi.registerMarkdownTransformer((markdown, context) => {
     if (context.messageType !== 'assistant' || !markdown.includes('{{')) return markdown
-    if (!enabled) return drawPlain(markdown, true)
-    if (context.isStreaming) return drawPlain(markdown, false)
+    if (context.isStreaming) return drawPlain(markdown, !enabled)
 
-    // A finished reply no entry draws has nothing to click, so every stretch is drawn open.
-    return drawnByEntry.has(markdown.trim()) ? '' : drawPlain(markdown, true)
+    // Owned replies stay suppressed in both modes so their mounted custom entry is the sole owner.
+    return isOwnedText(markdown) ? '' : drawPlain(markdown, true)
   })
 
-  pi.registerEntryRenderer<ReplyData>(REPLY, entry => (enabled && isReply(entry) ? replyComponent(stateOf(entry), () => enabled) : undefined))
+  // Mount owned entries even while disabled (drawing plain open) so `/tree` rebuilds while off keep
+  // their component ready if `/stretch on` is later run.
+  pi.registerEntryRenderer<ReplyData>(REPLY, entry => {
+    if (!isReply(entry) || !isOwnedText(entry.data.text)) return undefined
+    const key = entry.data.text.trim()
+    return replyComponent(stateOf(entry), () => enabled, () => owned.has(key) && !unowned.has(key))
+  })
 
   pi.on('session_start', (_event, ctx) => {
     states.clear()
-    drawnByEntry.clear()
-    for (const entry of ctx.sessionManager.getEntries() as readonly Entry[]) if (isReply(entry)) markDrawn(entry.data.text)
+    reconcile(ctx)
+  })
+
+  pi.on('session_tree', (_event, ctx) => {
+    reconcile(ctx)
+  })
+
+  pi.on('session_compact', (_event, ctx) => {
+    reconcile(ctx)
   })
 
   pi.on('session_shutdown', () => {
     states.clear()
-    drawnByEntry.clear()
+    owned.clear()
+    unowned.clear()
   })
 
   pi.on('message_end', (event, ctx) => {
-    // Only the terminal UI draws interactive entries; elsewhere the reply is left as the model wrote it.
-    if (!enabled || ctx.mode !== 'tui' || event.message.role !== 'assistant') return
-    for (const part of event.message.content) {
-      if (part.type !== 'text' || !hasOpenable(part.text)) continue
-      markDrawn(part.text)
-      pi.appendEntry<ReplyData>(REPLY, { text: part.text })
+    if (event.message.role !== 'assistant') return
+    const content = event.message.content
+    const openable = content.filter((part): part is { type: 'text'; text: string } => part.type === 'text' && hasOpenable(part.text))
+    if (openable.length === 0) return
+
+    const ownable = enabled && ctx.mode === 'tui' ? ownableTextParts(content, hasOpenable) : undefined
+    if (ownable === undefined || ownable.some(text => unowned.has(text.trim()))) {
+      for (const part of openable) markUnowned(part.text)
+      return
+    }
+    for (const text of ownable) {
+      markOwned(text)
+      pi.appendEntry<ReplyData>(REPLY, { text })
     }
   })
 
@@ -78,7 +119,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (!enabled) return
 
-    const replies = unreportedReplies([...branchOf(ctx)]).map(stateOf)
+    const replies = unreportedReplies(branchOf(ctx)).map(stateOf)
     const note = noteOf(
       replies.flatMap(reply => reply.opened()),
       replies.flatMap(reply => reply.unopened()),
@@ -104,7 +145,7 @@ export default function (pi: ExtensionAPI) {
         ctx.ui.notify(enabled ? 'Stretchtext on for this session.' : 'Stretchtext off: replies show open until turned back on.', 'info')
         return
       }
-      const replies = newestReplies([...branchOf(ctx)]).map(stateOf)
+      const replies = newestReplies(branchOf(ctx)).map(stateOf)
       if (action === 'status') {
         const stretchCount = replies.reduce((sum, reply) => sum + reply.opened().length + reply.unopened().length, 0)
         ctx.ui.notify(`Stretchtext is ${enabled ? 'on' : 'off'} (${stretchCount} stretch(es) in the newest stretched turn).`, 'info')
@@ -112,6 +153,10 @@ export default function (pi: ExtensionAPI) {
       }
       if (action !== '' && action !== 'open' && action !== 'close') {
         ctx.ui.notify('Usage: /stretch [open|close|on|off|status]', 'error')
+        return
+      }
+      if (!enabled) {
+        ctx.ui.notify('Stretchtext is off: replies are already shown open. Run /stretch on to fold replies.', 'info')
         return
       }
       if (replies.length === 0) {

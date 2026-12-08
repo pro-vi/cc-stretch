@@ -77,7 +77,12 @@ export function drawBlock(block: Block, isOpen: boolean): string {
     .map(part => {
       if (typeof part === 'string') return part
       if (!isOpenable(part)) return part.short
-      const text = isOpen ? closeAfter(written(part.long ?? []), CLOSER, GAP) : `${part.short} ${OPENER}`
+      const longText = written(part.long ?? [])
+      const text = isOpen
+        ? endsInTable(longText)
+          ? `${longText.trimEnd()}${GAP}${CLOSER}`
+          : closeAfter(longText, CLOSER, GAP)
+        : `${part.short} ${OPENER}`
 
       return header === undefined ? markBefore(text, isOpen ? CLOSER : OPENER) : text
     })
@@ -91,6 +96,22 @@ const GAP = '\n\n'
 
 /** A heading, a list item, a quote or a table row: a line that reads as text with a mark before it. */
 const BLOCK_START = /^ {0,3}(?:#{1,6}(?:\s|$)|[-*+]\s|\d{1,9}[.)]\s|>|\|)/
+const TABLE_DELIM = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/
+const HAS_UNESCAPED_PIPE = /(^|[^\\])\|/
+
+/** Whether `text` ends on a GFM table row, with or without leading or trailing pipes. */
+function endsInTable(text: string): boolean {
+  const lines = text.trimEnd().split('\n')
+  const last = lines.at(-1) ?? ''
+  if (!HAS_UNESCAPED_PIPE.test(last)) return false
+  if (/^\s*\|/.test(last)) return true
+  for (let i = lines.length - 2; i >= 0; i -= 1) {
+    const line = lines[i] ?? ''
+    if (line.trim() === '') return false
+    if (TABLE_DELIM.test(line)) return true
+  }
+  return false
+}
 
 /**
  * `text` with `mark` before it, after a space, or on a line of its own when `text` starts with a

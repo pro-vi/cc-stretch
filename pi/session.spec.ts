@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { type Entry, newestReplies, NOTE, REPLY, unreportedReplies } from './session.ts'
+import { type Entry, newestReplies, NOTE, ownableTextParts, ownershipOf, REPLY, unreportedReplies } from './session.ts'
 
 const prompt = (id: string): Entry => ({ type: 'message', id, message: { role: 'user' } })
 const answer = (id: string): Entry => ({ type: 'message', id, message: { role: 'assistant' } })
@@ -32,6 +32,30 @@ test('a reply after a note is unreported', () => {
 
 test('a reply two prompts back is not reported late', () => {
   assert.deepEqual(unreportedReplies([prompt('p1'), reply('r1'), prompt('p2'), answer('a2'), prompt('p3')]), [])
+})
+
+test('a completed plain reply stops fallback to an earlier stretched turn even before the next prompt is appended', () => {
+  assert.deepEqual(unreportedReplies([prompt('p1'), reply('r1'), answer('a1'), prompt('p2'), answer('a2')]), [])
+})
+
+test('ownableTextParts rejects mixed plain-plus-stretch and thinking-plus-stretch assistant messages', () => {
+  const has = (t: string) => t.includes('{{')
+  assert.deepEqual(ownableTextParts([{ type: 'text', text: '{{A|B}}' }], has), ['{{A|B}}'])
+  assert.equal(ownableTextParts([{ type: 'text', text: 'FIRST' }, { type: 'text', text: '{{A|B}}' }], has), undefined)
+  assert.equal(ownableTextParts([{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: '{{A|B}}' }], has), undefined)
+  assert.deepEqual(ownableTextParts([{ type: 'thinking', thinking: '   ' }, { type: 'text', text: '{{A|B}}' }], has), ['{{A|B}}'])
+})
+
+test('ownershipOf marks a text unowned whenever an assistant occurrence lacks a paired stretch-reply entry', () => {
+  const has = (t: string) => t.includes('{{')
+  const msg = (id: string, text: string): Entry => ({ type: 'message', id, message: { role: 'assistant', content: [{ type: 'text', text }] } })
+  const ownedOnce = ownershipOf([prompt('p1'), reply('{{A|B}}'), msg('a1', '{{A|B}}')], has)
+  assert.deepEqual([...ownedOnce.owned], ['{{A|B}}'])
+  assert.deepEqual([...ownedOnce.unowned], [])
+
+  const repeatedWhileOff = ownershipOf([prompt('p1'), reply('{{A|B}}'), msg('a1', '{{A|B}}'), prompt('p2'), msg('a2', '{{A|B}}')], has)
+  assert.deepEqual([...repeatedWhileOff.owned], [])
+  assert.deepEqual([...repeatedWhileOff.unowned], ['{{A|B}}'])
 })
 
 test('a session with no stretch reply has none to report', () => {

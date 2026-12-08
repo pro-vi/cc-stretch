@@ -67,6 +67,18 @@ test('the closer stands apart from a long form that ends in a code fence', () =>
   assert.ok(open.endsWith('```\n\n«'), open)
 })
 
+test('the closer stands apart from a long form that ends in a GFM table with or without outer pipes', () => {
+  const withoutTrailing = '{{One result.|One result.\n\n| Metric | Value |\n| --- | --- |\n| Reproductions | 2}}'
+  const withTrailing = '{{One result.|One result.\n\n| Metric | Value |\n| --- | --- |\n| Reproductions | 2 |}}'
+  const pipeLessOuter = '{{One result.|One result.\n\nMetric | Value\n--- | ---\nReproductions | 2}}'
+  const inlineCodePipe = '{{One result.|Run `a | b`.}}'
+
+  assert.ok(drawBlock(blocksOf(withoutTrailing)[0]!, true).endsWith('| Reproductions | 2\n\n«'))
+  assert.ok(drawBlock(blocksOf(withTrailing)[0]!, true).endsWith('| Reproductions | 2 |\n\n«'))
+  assert.ok(drawBlock(blocksOf(pipeLessOuter)[0]!, true).endsWith('Reproductions | 2\n\n«'))
+  assert.equal(drawBlock(blocksOf(inlineCodePipe)[0]!, true), '« Run `a | b`. «')
+})
+
 test('the first closer stands apart from a long form that starts with a list or a code fence', () => {
   const [list] = blocksOf('{{Two steps.|- Install it.\n- Run it.}}')
   const [fence] = blocksOf('{{One command.|```sh\nnpm test\n```}}')
