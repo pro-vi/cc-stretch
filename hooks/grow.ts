@@ -272,8 +272,22 @@ function lengthOf(long: Segment[]): number {
   return tokenize(long).filter(token => token.kind !== 'space').length
 }
 
-/** How long a long form takes to grow open or shrink shut, in milliseconds: longer for more words, up to 1.4 seconds. */
-export function durationOf(long: Segment[]): number {
+/** How a stretch opens and closes: word by word around its short form, the same quickly, or at once. */
+export type Motion = 'grow' | 'fast' | 'instant'
+
+/** How long a `fast` growth or shrink takes, in milliseconds, whatever the long form's length. */
+export const FAST_MS = 200
+
+/** The `motion` setting: `grow`, `fast` or `instant` in any case; anything else falls back to `grow`. */
+export function motionOf(value: unknown): Motion {
+  const name = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return name === 'fast' || name === 'instant' ? name : 'grow'
+}
+
+/** How long a long form takes to grow open or shrink shut, in milliseconds: under `grow` 0.45 s and more for each word up to 1.4 s; under `fast` FAST_MS; under `instant` 0. */
+export function durationOf(long: Segment[], motion: Motion = 'grow'): number {
+  if (motion === 'instant') return 0
+  if (motion === 'fast') return FAST_MS
   return 1000 * Math.min(1.4, 0.45 + lengthOf(long) / 70)
 }
 

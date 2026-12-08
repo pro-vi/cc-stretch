@@ -5,9 +5,18 @@
   "description": "Tools around the plugin: its tests, the benchmark, the film and the live checks. The plugin itself needs none of this.",
   "scripts": {
     "test": "claude plugin validate . && claude plugin test .",
+    "test:pi": "node --test pi/*.spec.ts",
     "typecheck": "tsc -p bench/tsconfig.json",
     "bench:report": "node bench/report.ts",
     "film": "node film/compose.mjs"
+  },
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./pi/index.ts"
+    ]
   },
   "devDependencies": {
     "@types/node": "24.6.0",

@@ -1,7 +1,8 @@
 import type { ClientModule, ClientPointerEvent, ClientSurface, TextProps } from 'claude-code'
 
 import { durationOf, grow } from './grow'
-import { continuationOf, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, targetsIn, tint, widthOf, withCloser, withLeadIns, withoutStretch } from './layout'
+import type { Motion } from './grow'
+import { continuationOf, foldArrow, foldGlyph, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, sectionOf, startsBlock, targetsIn, tint, widthOf, withCloser, withLeadIns, withoutStretch } from './layout'
 import type { Action, OpenedStretch, Row, Run } from './layout'
 import { isLinkable, parse } from './parse'
 import { DEFAULT_LOOK, drawsHighlight, lookProps } from './look'
@@ -39,6 +40,7 @@ export type ReplyProps = {
   letters: Letters | null
   look?: DrawnLook
   highlights: Record<string, Hex>
+  motion?: Motion
 }
 
 /**
@@ -112,6 +114,8 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const drawn = new WeakMap<object, { laid: Row[]; rows: Row[]; segments: Segment[] }>()
 // The last ask each instance was handed, acted on at its next frame rather than while drawing.
 const asks = new WeakMap<object, Ask>()
+// How each instance last drawn opens and closes a stretch.
+const motions = new WeakMap<object, Motion>()
 // The last press each instance saw, where and when it went down, and the stretch whose lead-in words
 // it went down on, if any, so the next press soon after, close by and on the same words makes a
 // double-click; a quick third press, measured from the second, picks the word again. It is dropped
@@ -138,6 +142,7 @@ const Reply: ClientModule<ReplyProps, State> = (props, surface) => {
   const ask = props.ask ?? null
   const letters = props.letters ?? null
   if (ask !== null) asks.set(surface, ask)
+  motions.set(surface, props.motion ?? 'grow')
   const state = surface.state ?? fresh
   const segments = parse(props.text)
   // Read through Maps, which hold own keys only: a stretch keyed `constructor` must not find Object's.
@@ -173,14 +178,21 @@ export default Reply
 
 /**
  * The paragraph as the reader sees it now: closed stretches as pressable short forms, open ones in
- * full then a «, the words each added in its tint.
+ * full then a «, the words each added in its tint. A paragraph made of one stretch has a fold arrow
+ * before it: ▸ closed, ▾ open, pressable as the stretch is, and plain while it grows.
  */
 function compose(segments: Segment[], state: State, tints: ReadonlyMap<string, Tint>): string {
+  const section = sectionOf(segments)
+  // A long form that starts with a block, such as a rule, table or list, starts on the line after its arrow.
+  const withArrow = (stretch: Stretch, drawn: string): string => {
+    const arrow = state.growth?.key === stretch.key ? `${foldGlyph(state.growth.isOpening)} ` : foldArrow(state.open.includes(stretch.key) ? 'close' : 'open', stretch.key)
+    return `${arrow}${startsBlock(drawn.split('\n', 1)[0] ?? '') ? '\n' : ''}${drawn}`
+  }
   // The lead-in words of a link with no words of its own open it too, also while another stretch
   // grows: `layout` never lets half a code span or link drawn by that growth run over their marks.
   const write = (parts: Segment[], isParagraphEnd = false): string =>
     withLeadIns(parts, stretch => !state.open.includes(stretch.key), isParagraphEnd)
-      .map(part => (typeof part === 'string' ? part : draw(part)))
+      .map(part => (typeof part === 'string' ? part : part === section ? withArrow(part, draw(part)) : draw(part)))
       .join('')
   const draw = (stretch: Stretch): string => {
     if (stretch.long === undefined || !stretch.isClosed) return stretch.short
@@ -200,8 +212,8 @@ function compose(segments: Segment[], state: State, tints: ReadonlyMap<string, T
 
 /**
  * The rows with each letter drawn over the first character of what a press on its stretch acts on:
- * its lead-in words if it has them, else its short form, or its «, so nothing on screen moves; the
- * rest of that text is marked.
+ * a section's fold arrow, else its lead-in words if it has them, else its short form, or its «, so
+ * nothing on screen moves; the rest of that text is marked.
  */
 function lettered(rows: Row[], letters: Letters | null): DrawnRun[][] {
   if (letters === null) return rows
@@ -501,12 +513,17 @@ function openOrClose(surface: ClientSurface<State>, action: Action, key: string,
   const open = state.growth !== null && !state.growth.isOpening ? withoutStretch(state.open, state.growth.key) : state.open
   const stretch = targetsIn(shown.segments, open, action).find(one => one.key === key)
   if (stretch?.long === undefined) return false
-  const duration = durationOf(stretch.long)
+  const duration = durationOf(stretch.long, motions.get(surface) ?? 'grow')
   const acted = asked ?? state.asked
   if (action === 'open') {
     const next = [...open.filter(k => k !== stretch.key), stretch.key]
-    surface.setState({ open: next, growth: { key: stretch.key, isOpening: true, progress: 0, duration }, asked: acted, selection: null })
+    const growth = duration === 0 ? null : { key: stretch.key, isOpening: true, progress: 0, duration }
+    surface.setState({ open: next, growth, asked: acted, selection: null })
     surface.post({ open: next, opened: { ...openedOf(stretch, namesOf(shown.segments)), key: stretch.key } } satisfies ReplyPost)
+  } else if (duration === 0) {
+    const next = withoutStretch(open, stretch.key)
+    surface.setState({ open: next, growth: null, asked: acted, selection: null })
+    surface.post({ open: next } satisfies ReplyPost)
   } else {
     surface.setState({ open, growth: { key: stretch.key, isOpening: false, progress: 1, duration }, asked: acted, selection: null })
   }
@@ -559,8 +576,10 @@ function styleOf(run: DrawnRun, look: DrawnLook): TextProps {
   // While a letter covers the phrase, the rest of it keeps a highlight drawn on it, so a tinted one
   // still shows the colour the stretch opens in; any other part is drawn in inverse text on the
   // permission colour, underlined whatever the look.
-  const isOnPermission = run.isAfterLetter && !drawsHighlight(look, isPlainText)
-  const looked = run.link && !run.isLetter && !isOnPermission ? lookProps(look, isPlainText, run.dim) : undefined
+  // A section's fold arrow is pressable but drawn plain, so the marks stay on the words.
+  const isFold = run.link?.isFold === true
+  const isOnPermission = run.isAfterLetter && !isFold && !drawsHighlight(look, isPlainText)
+  const looked = run.link && !isFold && !run.isLetter && !isOnPermission ? lookProps(look, isPlainText, run.dim) : undefined
   return {
     ...(run.bold && { bold: true }),
     ...(run.italic && { italic: true }),
@@ -569,7 +588,7 @@ function styleOf(run: DrawnRun, look: DrawnLook): TextProps {
     ...(run.dim && looked === undefined && { dimColor: true }),
     ...(run.tint && { color: run.tint }),
     ...(run.code && { color: 'permission' }),
-    ...(run.link && (looked ?? { underline: true })),
+    ...(run.link && !isFold && (looked ?? { underline: true })),
     // A hyperlink is underlined in the suggestion colour, so it is not read as a stretch to press.
     ...(run.href !== undefined && { underline: true, color: 'suggestion' }),
     ...(isOnPermission && { color: 'inverseText', backgroundColor: 'permission' }),

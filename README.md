@@ -80,6 +80,13 @@ never lose your place.
 ## What else it does
 
 - **Stretches nest.** A long form can hold more stretches.
+- **Fold arrows on whole-paragraph stretches.** In the terminal's fullscreen layout, a paragraph made
+  of one stretch shows `▸` closed and `▾` open in its gutter with wrapped lines aligned under the
+  words, and `alt+↓` / `alt+↑` puts the jump letter over the arrow so the text stays readable.
+- **Session switch and motion.** Run `/cc-stretch:stretch [on|off]` to switch stretchtext for the
+  current session (off stops sending the guide and draws every stretch open). In `/plugin`'s
+  Configure options, `startOn` (default `true`) controls whether new sessions start on, and `motion`
+  sets how stretches open and close: `grow` (default, 0.45–1.4 s), `fast` (0.2 s), or `instant`.
 - **Words to click before a lone period.** When Claude makes a sentence's period the link to more,
   or a spot with no words at all, the sentence's words before it open it too, marked like the link,
   so there is a phrase to click rather than one cell. This is in the terminal's fullscreen layout;
@@ -143,17 +150,18 @@ never lose your place.
   `--debug`, [#3](https://github.com/pro-vi/cc-stretch/issues/3)). cc-stretch says so in a dim line
   at the prompt after the first plain reply, and does not send the guide around that control. Run
   `/output-style cc-stretch:stretchtext` to load the same stretchtext guide as an output style
-  instead (thanks to @kylesnowschwartz, [#21](https://github.com/pro-vi/cc-stretch/issues/21));
-  while a reply streams there its raw markup shows until the turn finishes, and once drawn its
-  stretches open and close in place as usual.
-- Built on Claude Code's function-hook plugin API, which is early access and changes between
-  releases. Checked in the terminal on macOS with Claude Code 2.1.300 to 2.1.302 and 2.1.306, and
-  with 2.1.292 to 2.1.294 in cc-stretch 0.1.0; in the Claude desktop app with 2.1.295 in cc-stretch
-  0.2.0, and with 2.1.331 in 0.6.0, where a click grew a phrase open and `«` shrank it shut. Claude
-  Code before 2.1.300, which the desktop app can still bundle, refused cc-stretch 0.4.0
-  to 0.5.2 whole ([#17](https://github.com/pro-vi/cc-stretch/issues/17)); 0.5.3 loads in 2.1.293 and
-  2.1.295 again, but its clicks in the desktop app there are unchecked. On Linux, a reader reports
-  clicks working with 2.1.302 in a terminal pane of the Orca app
+  instead, and set `systemPromptGuide` and `filterWhileStreaming` to `false` in `/plugin`'s
+  Configure options so Claude Code has no skipped hooks to report once per session (checked as of
+  Claude Code 2.1.309; thanks to @kylesnowschwartz, [#21](https://github.com/pro-vi/cc-stretch/issues/21)).
+  While a reply streams without `classic.MessageDisplay` its raw markup shows until the turn
+  finishes, and once drawn its stretches open and close in place as usual.
+- Built on Claude Code's function-hook plugin API (requires Claude Code 2.1.300 or later, for
+  `prompt.change`), which is early access and changes between releases. Checked in the terminal on
+  macOS with Claude Code 2.1.300 to 2.1.339, and with 2.1.292 to 2.1.294 in cc-stretch 0.1.0; in the
+  Claude desktop app with 2.1.295 in cc-stretch 0.2.0, and with 2.1.331 in 0.6.0, where a click grew
+  a phrase open and `«` shrank it shut. Earlier Claude Code builds before 2.1.300 lack `prompt.change`
+  and refuse the plugin ([#17](https://github.com/pro-vi/cc-stretch/issues/17)). On Linux, a reader
+  reports clicks working with 2.1.302 in a terminal pane of the Orca app
   ([#14](https://github.com/pro-vi/cc-stretch/issues/14)). On Windows 11, a reader reports clicks
   working with 2.1.304 in PowerShell ([#1](https://github.com/pro-vi/cc-stretch/issues/1)).
 - A terminal session that also has the desktop app attached shows the markup while a reply streams,
@@ -162,11 +170,26 @@ never lose your place.
   redraws a plugin's reply no faster (Claude Code 2.1.331 in Claude desktop 7.37095.0). A long form
   of several lines opens and closes at once there.
 
+## Pi coding agent
+
+An extension in [`pi/`](pi/index.ts) (adapted from @kylesnowschwartz's fork, [#21](https://github.com/pro-vi/cc-stretch/issues/21),
+checked against `@earendil-works/pi-coding-agent` 0.87.1) reuses `hooks/parse.ts` and `hooks/guide.ts`
+in Pi's TUI: replies fold by paragraph, left-click opens or closes a block in place (leaving drags
+to Pi for selection), `before_agent_start` attaches the guide as a `stretchtext` system-prompt
+section plus a hidden reading note of opened stretches, and `/stretch [open|close|on|off|status]`
+controls folding or toggles stretchtext for the session.
+
+```
+pi -e /path/to/cc-stretch/pi/index.ts
+```
+
 ## Development
 
 ```
 npm test            # claude plugin validate . && claude plugin test .
+npm run test:pi     # Pi extension unit tests (node --test pi/*.spec.ts)
 npm run typecheck   # the benchmark scripts
+scripts/try         # launch Claude Code in fullscreen with this checkout (--style stretchtext optional)
 ```
 
 The launch film in `film/` is made from a real recorded session: `film/take.mjs` drives Claude Code

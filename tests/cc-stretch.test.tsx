@@ -2,11 +2,11 @@ import type { On, PromptChangeInput, PromptEditInput, RenderSurface, SessionMess
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { grow } from '../hooks/grow'
+import { durationOf, FAST_MS, grow, motionOf } from '../hooks/grow'
 import { contrastOn } from '../hooks/contrast'
 import { GUIDE, takesTrialGuide } from '../hooks/guide'
 import { DEFAULT_LOOK, lookOf, marksSetting } from '../hooks/look'
-import { asArriving, frameAsMarkdown, hrefAt, layout, leadInOf, link, linkAt, namesOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
+import { asArriving, frameAsMarkdown, hrefAt, layout, leadInOf, link, linkAt, namesOf, sectionOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
 import { closeAfter, hideLongForms, newStreamState, paragraphsOf, parse, stretches } from '../hooks/parse'
 import type { Stretch } from '../hooks/parse'
 import Reply from '../hooks/reply'
@@ -415,7 +415,7 @@ describe('streaming', () => {
     on('session.messages', () => ({ value: [{ role: 'assistant', text: REPLY, toolUses: [] }] }))
     const ui = await mountReply($, FULLSCREEN, hideLongForms(REPLY, newStreamState()))
     expect(await textIn(ui)).toBe('The build fails on a stale cache.\nBraces in code stay: {{a|b}}.')
-    expect(await textIn(ui, 'paragraph-1')).toBe('The fix is one line.')
+    expect(await textIn(ui, 'paragraph-1')).toBe('▸ The fix is one line.')
     await ui.unmount()
   })
 
@@ -933,7 +933,7 @@ describe('paragraphs', () => {
   test('a reply whose stretch closes on a code block\'s closing fence draws every section after it', async $ => {
     const text = ['{{Count first.|Count first.', '', '```bash', 'git push', '```}}', '', 'After {{risks|the risks}}.'].join('\n')
     const ui = await mountReply($, FULLSCREEN, text)
-    expect(await textIn(ui, 'paragraph-0')).toBe('Count first.')
+    expect(await textIn(ui, 'paragraph-0')).toBe('▸ Count first.')
     expect(await textIn(ui, 'paragraph-1')).toBe('After risks.')
     await ui.unmount()
   })
@@ -1077,7 +1077,7 @@ test('marks none leaves a pressable phrase unmarked but still pressable', { opti
 test('a press grows a stretch in place, nested ones too, and « shrinks it back', async $ => {
   const ui = await mountReply($, FULLSCREEN)
   expect(await textIn(ui)).toBe('The build fails on a stale cache.\nBraces in code stay: {{a|b}}.')
-  expect(await textIn(ui, 'paragraph-1')).toBe('The fix is one line.')
+  expect(await textIn(ui, 'paragraph-1')).toBe('▸ The fix is one line.')
   expect((await ui.find({ type: 'Button' }))?.props.label).toBe('⏺')
   // A pressable phrase is underlined; code beside it is not.
   const pieces = await ui.findAll({ type: 'Text', in: FIRST })
@@ -1504,7 +1504,7 @@ test('in the terminal, a « after a rule or a code fence goes on its own line an
   expect((await rowsOf(ui, 'paragraph-1')).slice(-2)).toEqual(['  key: 1', '«'])
   await pressOn(ui, '«', { last: true })
   await ui.advance(2000)
-  expect(await textIn(ui)).toBe('Status.')
+  expect(await textIn(ui)).toBe('▸ Status.')
   await ui.unmount()
 })
 
@@ -2083,6 +2083,24 @@ describe('a guide Claude Code never asks for', () => {
       outputStyle: { name: 'cc-stretch:stretchtext', isKeepingCodingInstructions: true },
     })
     expect(composed.sections).toEqual([])
+  })
+
+  test('with systemPromptGuide off, prompt.compose is left unregistered and no skipped-guide note is logged', { options: { systemPromptGuide: false } }, async ($, on) => {
+    const held = session(on)
+    await prompt($, 'why does CI fail?')
+    const composed = await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'] })
+    expect(composed.sections).toEqual([])
+    held.messages = ASKED
+    await prompt($, 'and?')
+    expect(held.said).toEqual([])
+  })
+
+  test('with filterWhileStreaming off, classic.MessageDisplay leaves streaming markup untouched', { options: { filterWhileStreaming: false } }, async ($, on) => {
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    const delta = 'The build {{fails|fails on a stale cache}}.'
+    on('classic.MessageDisplay', () => ({ displayContent: delta }))
+    const shown = await $.classic.MessageDisplay({ turn_id: 't1', message_id: 'm-unfiltered', index: 0, delta, final: true })
+    expect(shown.displayContent).toBe(delta)
   })
 
   for (const surfaces of [['terminal'], []] satisfies RenderSurface[][]) {
@@ -2940,5 +2958,138 @@ describe('the style toolbar', () => {
     expect(await phraseProps(ui)).not.toHaveProperty('bold')
     await ui.unmount()
     await toolbar.unmount()
+  })
+})
+
+describe('fold arrows', () => {
+  const SECTION = '{{Count first.|Count first, then push the branch.}}'
+  const pieces = async (ui: Mounted) => (await ui.findAll({ type: 'Text', in: FIRST })).filter(piece => piece.text !== undefined && piece.text !== '')
+
+  test('a stretch that is the whole paragraph draws ▸ closed and ▾ open, with marks on the words alone', async $ => {
+    expect(sectionOf(parse(`\n${SECTION}  `))?.short).toBe('Count first.')
+    const ui = await mountReply($, FULLSCREEN, SECTION)
+    expect(await textIn(ui)).toBe('▸ Count first.')
+    const closed = await pieces(ui)
+    expect(closed.find(piece => piece.text === '▸ ')?.props.underline).toBeUndefined()
+    expect(closed.find(piece => piece.text === 'Count first.')?.props).toMatchObject({ underline: true })
+    await pressOn(ui, '▸')
+    await ui.advance(2000)
+    expect(await textIn(ui)).toBe('▾ Count first, then push the branch. «')
+    await pressOn(ui, '▾')
+    await ui.advance(2000)
+    expect(await textIn(ui)).toBe('▸ Count first.')
+    await ui.unmount()
+  })
+
+  test('clicking or double-clicking the first letter of an open section selects text rather than collapsing it', async ($, on) => {
+    const copies = clipboard(on)
+    const ui = await mountReply($, FULLSCREEN, SECTION)
+    await pressOn(ui, '▸')
+    await ui.advance(2000)
+    expect(await textIn(ui)).toBe('▾ Count first, then push the branch. «')
+    // Cell 2 is 'C' right next to '▾ ' (cells 0–1): must NOT trigger close's 1-cell « padding.
+    for (let i = 0; i < 2; i += 1) {
+      await ui.pointer({ type: 'down', x: 2, y: 0, button: 'left', in: FIRST })
+      await ui.pointer({ type: 'up', x: 2, y: 0, button: 'left', in: FIRST })
+    }
+    await ui.advance(2000)
+    expect(await textIn(ui)).toBe('▾ Count first, then push the branch. «')
+    expect(copies).toEqual(['Count'])
+    await ui.unmount()
+  })
+
+  test('wrapped rows of a section stretch align under its words, and alt+down places its letter over ▸', async ($, on) => {
+    const text = '{{Count the commits in the range first, with a pipe.|Count the commits in the range first, with a pipe, then rebase.}}'
+    on('session.messages', () => ({ value: [{ role: 'assistant', text, toolUses: [] }] }))
+    const ui = await mountReply($, { columns: 24, rows: 40, isFullscreen: true }, text)
+    const rows = await rowsOf(ui)
+    expect(rows.length).toBeGreaterThan(1)
+    expect(rows[0]).toMatch(/^▸ Count/)
+    for (const row of rows.slice(1)) expect(row).toMatch(/^ {2}\S/)
+    expect(Math.max(...rows.map(widthOf))).toBeLessThanOrEqual(24)
+
+    await ui.press({ key: 'open-letters' })
+    const hinted = await pieces(ui)
+    expect(hinted.find(piece => piece.props.backgroundColor === 'error')?.text).toBe('a')
+    expect((await rowsOf(ui))[0]).toMatch(/^a Count/)
+    await ui.unmount()
+  })
+})
+
+describe('motion setting', () => {
+  test('motionOf and durationOf map grow, fast and instant cleanly', async () => {
+    const long = parse('one two three four five six seven eight nine ten')
+    expect([motionOf(undefined), motionOf('FAST'), motionOf('instant'), motionOf('other')]).toEqual(['grow', 'fast', 'instant', 'grow'])
+    expect(durationOf(long, 'instant')).toBe(0)
+    expect(durationOf(long, 'fast')).toBe(FAST_MS)
+    expect(durationOf(long, 'grow')).toBeGreaterThan(FAST_MS)
+  })
+
+  test('instant motion opens and closes a stretch immediately without advancing the frame clock', { options: { motion: 'instant' } }, async $ => {
+    const ui = await mountReply($, FULLSCREEN, 'The cache {{is stale|is stale on every CI build}}.')
+    await pressOn(ui, 'is stale')
+    expect(await textIn(ui)).toBe('The cache is stale on every CI build «.')
+    await pressOn(ui, '«')
+    expect(await textIn(ui)).toBe('The cache is stale.')
+    await ui.unmount()
+  })
+
+  test('fast motion finishes opening within 250 ms', { options: { motion: 'fast' } }, async $ => {
+    const long = Array.from({ length: 80 }, (_, i) => `word${i}`).join(' ')
+    const ui = await mountReply($, FULLSCREEN, `Start {{short|short ${long}}}.`)
+    await pressOn(ui, 'short')
+    await ui.advance(250)
+    expect(await textIn(ui)).toContain('word79 «.')
+    await ui.unmount()
+  })
+})
+
+describe('the stretchtext switch', () => {
+  const runStretch = ($: Engine, args = '') =>
+    $.command.run({ command: 'cc-stretch:stretch', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 100 } })
+
+  test('/cc-stretch:stretch toggles guide injection, open drawing, streaming filter, and reading notes', async ($, on) => {
+    on('session.surfaces', () => ({ value: ['terminal'] }))
+    on('prompt.compose', () => ({ sections: [] }))
+    on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+    on('session.messages', () => ({ value: [{ role: 'assistant', text: 'The cache {{is stale|is stale on CI}}.', toolUses: [] }] }))
+    on('classic.MessageDisplay', (_, e) => ({ displayContent: e.delta }))
+
+    const off = await runStretch($, 'off')
+    expect(off.text).toContain('Stretchtext off')
+    expect((await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'] })).sections).toEqual([])
+    const streamedOff = await $.classic.MessageDisplay({ turn_id: 't1', message_id: 'm-off', index: 0, delta: 'A {{b|c}}', final: true })
+    expect(streamedOff.displayContent).toBe('A {{b|c}}')
+    const submittedOff = await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
+    expect(submittedOff.context).toBeUndefined()
+
+    const uiOff = await mountReply($, FULLSCREEN, 'The cache {{is stale|is stale on CI}}.')
+    expect((await uiOff.find({ type: 'Markdown' }))?.props.text).toBe('The cache is stale on CI.')
+    await uiOff.unmount()
+
+    const bad = await runStretch($, 'maybe')
+    expect(bad.text).toContain('Usage: /cc-stretch:stretch [on|off]')
+    expect(bad.text).toContain('off')
+
+    const onAgain = await runStretch($)
+    expect(onAgain.text).toContain('Stretchtext on')
+    expect((await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'] })).sections.map(s => s.id)).toEqual(['cc-stretch:guide'])
+  })
+
+  test('with startOn false, a session starts open and quiet unless cc-stretch:stretchtext is active', { options: { startOn: false } }, async ($, on) => {
+    let style = ''
+    on('config.list', () => ({
+      value: style === '' ? [] : [{ key: 'outputStyle', label: 'Output style', kind: 'choice', value: style, provider: { plugin: 'engine', tier: 'core' }, isLocked: false }],
+    }))
+    on('prompt.compose', () => ({ sections: [] }))
+    expect((await $.prompt.compose({ ...COMPOSE, surfaces: ['terminal'] })).sections).toEqual([])
+    const mainOff = await mountReply($, { columns: 100, rows: 40, isFullscreen: false }, 'A {{b|c}}.')
+    expect((await mainOff.findAll({ type: 'Text' })).some(t => t.text?.includes('main screen'))).toBe(false)
+    await mainOff.unmount()
+
+    style = 'cc-stretch:stretchtext'
+    const uiStyle = await mountReply($, FULLSCREEN, 'A {{b|c}}.')
+    expect(await textIn(uiStyle)).toBe('A b.')
+    await uiStyle.unmount()
   })
 })

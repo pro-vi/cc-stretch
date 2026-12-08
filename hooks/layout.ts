@@ -21,8 +21,10 @@ export type Run = {
    * The stretch a press acts on, and how. `isLeadIn` marks lead-in words: the words written just before
    * a link with no words of its own, and the punctuation glued after an empty short form, which a press
    * opens too. They stay a run apart from the link, so rows break where they would without it.
+   * `isFold` marks the arrow before a whole-paragraph stretch, which a press acts on as on the stretch
+   * and which takes none of the look of a pressable phrase.
    */
-  link?: { action: Action; key: string; isLeadIn?: true }
+  link?: { action: Action; key: string; isLeadIn?: true; isFold?: true }
   /** Where a markdown link or a bare URL goes, drawn as a hyperlink. */
   href?: string
 }
@@ -132,6 +134,44 @@ export function isMarkup(word: string): boolean {
  */
 export function link(action: Action | 'leadIn', key: string, label: string): string {
   return `${START}${action}${SEP}${key}${SEP}${label}${END}`
+}
+
+/** The arrow before a whole-paragraph stretch: ▸ while closed, ▾ while open or opening. */
+export function foldGlyph(isOpen: boolean): string {
+  return isOpen ? '▾' : '▸'
+}
+
+/**
+ * The arrow before whole-paragraph stretch `key` and the space after it, for composed text: a press
+ * on either does `action` to the stretch, ▸ to open it, ▾ to close it.
+ */
+export function foldArrow(action: Action, key: string): string {
+  return `${START}fold-${action}${SEP}${key}${SEP}${foldGlyph(action === 'close')} ${END}`
+}
+
+// A line that starts with a whole-paragraph stretch's arrow, pressable or not: wrapped rows align
+// under the words after the arrow.
+const FOLD_LINE = /^\s*(?:\ufdd0[^\ufdd1]*\ufdd1[^\ufdd1]*\ufdd1)?[▸▾] /
+const DISPLAY_MARKS = /\ufdd3[^\ufdd1]*\ufdd1|[\ufdd4-\ufdd6]/g
+
+/**
+ * Whether `line` starts a markdown block that text before it on the line would undo: a rule, a
+ * heading, a quote, a list item, a table row or a code fence. Strips tint and arriving markers first
+ * so mid-growth frames keep block alignment.
+ */
+export function startsBlock(line: string): boolean {
+  const plain = line.replace(DISPLAY_MARKS, '')
+  return isRule(plain) || HEADING.test(plain) || QUOTE.test(plain) || LIST_ITEM.test(plain) || TABLE_ROW.test(plain) || openingFence(plain) !== undefined
+}
+
+/**
+ * The stretch a paragraph is made of, when it holds nothing else but white space and is drawn as a
+ * link: drawn with a fold arrow before it.
+ */
+export function sectionOf(parts: Segment[]): Stretch | undefined {
+  const written = parts.filter(part => typeof part !== 'string' || part.trim() !== '')
+  const [only] = written
+  return written.length === 1 && only !== undefined && typeof only !== 'string' && drawnAs(only) === 'link' ? only : undefined
 }
 
 /** Punctuation that ends a sentence at the end of a word, before any closing quote or bracket. */
@@ -587,7 +627,9 @@ export function linkAt(rows: Row[], x: number, y: number): Run['link'] {
   const exact = spans.find(span => x >= span.from && x < span.to)?.link
   if (exact !== undefined) return exact
 
-  return spans.find(span => span.link?.action === 'close' && x >= span.from - 1 && x < span.to + 1)?.link
+  // A fold arrow (`▾ `) already spans two cells; leave cell 2 free so pressing the first letter of
+  // an open paragraph selects text rather than collapsing it.
+  return spans.find(span => span.link?.action === 'close' && span.link.isFold !== true && x >= span.from - 1 && x < span.to + 1)?.link
 }
 
 /**
@@ -719,8 +761,9 @@ function rowsOf({ text: line, tints, arriving }: Line, width: number): Row[] {
     return wrap(inlineOf(item[3] ?? ''), width, lead, ' '.repeat(widthOf(lead)))
   }
   const indent = /^\s*/.exec(line)?.[0] ?? ''
+  const hang = FOLD_LINE.test(line) ? '  ' : ''
 
-  return wrap(inlineOf(line.slice(indent.length)), width, indent, indent)
+  return wrap(inlineOf(line.slice(indent.length)), width, indent, `${indent}${hang}`)
 }
 
 /**
@@ -804,8 +847,15 @@ function inline({ text, tints, arriving }: Line, isBold: boolean): Run[] {
     const first = ch === START ? text.indexOf(SEP, i + 1) : -1
     const second = first === -1 ? -1 : text.indexOf(SEP, first + 1)
     if (second !== -1) {
-      const action = text.slice(i + 1, first)
-      pressable = { action: action === 'close' ? 'close' : 'open', key: text.slice(first + 1, second), ...(action === 'leadIn' && { isLeadIn: true }) }
+      const marked = text.slice(i + 1, first)
+      const isFold = marked.startsWith('fold-')
+      const action = isFold ? marked.slice('fold-'.length) : marked
+      pressable = {
+        action: action === 'close' ? 'close' : 'open',
+        key: text.slice(first + 1, second),
+        ...(action === 'leadIn' && { isLeadIn: true }),
+        ...(isFold && { isFold: true }),
+      }
       i = second + 1
       continue
     }
@@ -1016,6 +1066,6 @@ function cut(text: string, room: number): [string, string] {
 function isSameStyle(a: Run, b: Run): boolean {
   return (
     a.bold === b.bold && a.italic === b.italic && a.code === b.code && a.underline === b.underline && a.dim === b.dim && a.tint === b.tint &&
-    a.link?.action === b.link?.action && a.link?.key === b.link?.key && a.link?.isLeadIn === b.link?.isLeadIn && a.href === b.href
+    a.link?.action === b.link?.action && a.link?.key === b.link?.key && a.link?.isLeadIn === b.link?.isLeadIn && a.link?.isFold === b.link?.isFold && a.href === b.href
   )
 }

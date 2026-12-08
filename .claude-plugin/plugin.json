@@ -4,6 +4,18 @@
   "description": "Stretchtext replies for Claude Code: short by default, each phrase grows in place when you click it",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "startOn": {
+      "type": "boolean",
+      "title": "Stretchtext on at start",
+      "description": "Whether each session starts with stretchtext on: Claude gets the stretchtext guide, and stretches are drawn closed for you to open. Off, Claude gets no guide and every stretch is drawn open unless the cc-stretch:stretchtext output style is active. /cc-stretch:stretch switches it for the session.",
+      "default": true
+    },
+    "motion": {
+      "type": "string",
+      "title": "Stretch motion",
+      "description": "How a stretch opens and closes: grow (the default), its words arriving around the short form over 0.45 to 1.4 seconds; fast, the same in 0.2 seconds; or instant, drawn open or closed at once.",
+      "default": "grow"
+    },
     "marks": {
       "type": "string",
       "title": "Closed stretch marks",
@@ -21,6 +33,18 @@
       "title": "Stretch colours",
       "description": "Which colours the words an opened stretch adds, and the tinted highlight, are drawn in: light for a light screen, dark for a dark one, in any case. Empty, or anything else, follows the theme setting: a light or dark theme names its palette. Under any other, such as auto, the words take the theme's own colours and the tinted highlight stays dark.",
       "default": ""
+    },
+    "systemPromptGuide": {
+      "type": "boolean",
+      "title": "Phrase guide in the system prompt",
+      "description": "Whether the plugin registers prompt.compose to send the stretchtext guide in the system prompt. Off, the hook is not registered, so a setup with managed settings has no skipped hook to report for it while using /output-style cc-stretch:stretchtext.",
+      "default": true
+    },
+    "filterWhileStreaming": {
+      "type": "boolean",
+      "title": "Short forms while streaming",
+      "description": "Whether the plugin registers classic.MessageDisplay to show each stretch as its short form while a reply streams. Off, the hook is not registered, so raw markup shows until the reply finishes and a setup with managed settings has no skipped hook to report for it.",
+      "default": true
     },
     "trialGuide": {
       "type": "string",

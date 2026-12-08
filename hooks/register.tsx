@@ -1,7 +1,7 @@
 import { atom, memberOf, read, update } from 'claude-code'
 import type { ClassicEventOf, ClassicResultOf, EngineInterface, Register, RenderInput, RenderNode, SessionMessage } from 'claude-code'
 
-import { durationOf, grow } from './grow'
+import { durationOf, grow, motionOf } from './grow'
 import { GUIDE, takesTrialGuide } from './guide'
 import { codeSpan, hideLongForms, isLinkable, isOpenable, newStreamState, paragraphsOf, parentOf, parse, stretches } from './parse'
 import type { Segment, StreamState, Stretch } from './parse'
@@ -24,6 +24,7 @@ const newestReply = atom({ plugin: 'cc-stretch', key: 'newest' } as const, '')
 const askedStretch = atom({ plugin: 'cc-stretch', key: 'ask' } as const, null)
 const lettering = atom({ plugin: 'cc-stretch', key: 'lettering' } as const, null)
 const pickedLook = atom({ plugin: 'cc-stretch', key: 'look' } as const, null)
+const switched = atom({ plugin: 'cc-stretch', key: 'switched' } as const, null)
 const toolbarShown = atom({ plugin: 'cc-stretch', key: 'toolbar' } as const, false)
 /** Plugin state, not module state: as of Claude Code 2.1.302 each setting written reloads the plugin, and a save outlives the reload. */
 const toolbarHolder = atom({ plugin: 'cc-stretch', key: 'busy' } as const, null)
@@ -51,7 +52,7 @@ const OUTPUT_STYLE = 'cc-stretch:stretchtext'
 const GUIDE_SKIPPED_NOTE =
   'cc-stretch: Claude Code has not asked this plugin for its writing guide, so Claude is not told to write stretches. ' +
   'Claude Code skips that step for the plugins a person installs on a machine with managed settings and on a Team or Enterprise account. ' +
-  `Run /output-style ${OUTPUT_STYLE} to load the stretchtext guide as an output style there, unless an administrator changes that in managed settings.`
+  `Run /output-style ${OUTPUT_STYLE} to load the stretchtext guide as an output style there (and turn off systemPromptGuide and filterWhileStreaming in /plugin Configure options to stop skipped-hook notices), unless an administrator changes that in managed settings.`
 
 // Where the palette setting or the theme setting names a palette, the words a stretch adds are drawn
 // in Claude Code's own theme colours (its 2.1.300 values for warning, autoAccept, planMode and
@@ -242,7 +243,7 @@ const flushes = new Map<string, Promise<void>>()
 type Flush = ClassicEventOf['classic.MessageDisplay']
 type Shown = ClassicResultOf['classic.MessageDisplay']
 /** A streaming reply's flush with each stretch shown as its short form. */
-async function display($: EngineInterface, e: Flush, answer: Shown): Promise<Shown> {
+async function display($: EngineInterface, e: Flush, answer: Shown, startsOn: boolean): Promise<Shown> {
   let stream = streams.get(e.message_id)
   if (stream === undefined) {
     // As of Claude Code 2.1.302 a message that begins abandons any not finished, which then gets no
@@ -254,7 +255,7 @@ async function display($: EngineInterface, e: Flush, answer: Shown): Promise<Sho
     // would strip the markup its links are made from. Decided on a message's first flush, so a
     // surface that attaches or leaves midway cannot half-filter it.
     if (left !== undefined) stream = left && { state: left, raw: '', shown: '', isWhole: false }
-    else stream = (await $.session.surfaces()).includes('desktop') ? null : { state: newStreamState(), raw: '', shown: '', isWhole: e.index === 0 }
+    else stream = !(await isOn($, startsOn)) || (await $.session.surfaces()).includes('desktop') ? null : { state: newStreamState(), raw: '', shown: '', isWhole: e.index === 0 }
     streams.set(e.message_id, stream)
   }
 
@@ -386,10 +387,48 @@ async function guideOf($: EngineInterface, file: string): Promise<string> {
   return guide
 }
 
+/** The active output style's name from Claude Code's settings, or '' when absent or unreadable. */
+async function outputStyleOf($: EngineInterface): Promise<string> {
+  return String((await $.config.list().catch(() => [])).find(row => row.key === 'outputStyle')?.value ?? '')
+}
+
+/** Whether stretchtext is active in this session: the explicit switch wins, else `startOn`, else an active cc-stretch output style. */
+async function isOn($: EngineInterface, startsOn: boolean): Promise<boolean> {
+  const asked = await read($, switched)
+  if (asked !== null) return asked
+  if (startsOn) return true
+  return (await outputStyleOf($)) === OUTPUT_STYLE
+}
+
+/** One-line reply for /cc-stretch:stretch naming whether stretchtext is on and where Claude's guide comes from. */
+function switchAnswer(enabled: boolean, activeStyle: string, sendsGuide: boolean): string {
+  if (!enabled) return 'Stretchtext off: Claude gets no stretch rules from the system prompt, and every stretch is drawn open.'
+  if (activeStyle === OUTPUT_STYLE) return `Stretchtext on: the output style ${OUTPUT_STYLE} holds the rules.`
+  if (!sendsGuide) return `Stretchtext on: systemPromptGuide is off, so Claude gets no rules unless you run /output-style ${OUTPUT_STYLE}.`
+  return 'Stretchtext on: Claude gets the stretchtext guide in the system prompt.'
+}
+
 export const register: Register = (on, options) => {
   const baseLook = lookOf(options)
   const trialGuide = textOf(options.trialGuide)
   const forcedPalette = forcedPaletteOf(options.palette)
+  const startsOn = options.startOn !== false
+  const motion = motionOf(options.motion)
+  // Leaving prompt.compose or classic.MessageDisplay unregistered when its setting is false lets
+  // managed, Team and Enterprise setups run with /output-style cc-stretch:stretchtext and no
+  // skipped-hook notices (as of Claude Code 2.1.309, which reports each skipped hook once per session).
+  const sendsGuide = options.systemPromptGuide !== false
+  const filtersStreaming = options.filterWhileStreaming !== false
+
+  on('command.run', { command: 'cc-stretch:stretch' }, async ($, e) => {
+    const asked = e.args.trim().toLowerCase()
+    if (asked !== '' && asked !== 'on' && asked !== 'off') {
+      return { text: `Usage: /cc-stretch:stretch [on|off]; with no argument it switches. Stretchtext is ${(await isOn($, startsOn)) ? 'on' : 'off'}.` }
+    }
+    const turnsOn = asked === '' ? !(await isOn($, startsOn)) : asked === 'on'
+    await update($, switched, () => turnsOn)
+    return { text: switchAnswer(turnsOn, await outputStyleOf($), sendsGuide) }
+  })
   // As of Claude Code 2.1.302, /cc-stretch:style is listed from commands/style.md and answered here;
   // Claude reads the file only when the hooks did not answer. It only shows the toolbar: the band
   // above the prompt has its own [-], which collapses it without the plugin knowing, so a toggle could
@@ -465,27 +504,28 @@ export const register: Register = (on, options) => {
   // the AssistantMessage site below. Showing each stretch as its short form there too keeps the
   // raw markup from flashing past. As of Claude Code 2.1.302 up to three flushes of a message run at
   // once and the final one does not wait, so each flush filters after the one before it.
-  on('classic.MessageDisplay', ($, e, next) => {
-    const before = flushes.get(e.message_id)
-    const flush = (async () => {
-      try {
-        const answer = await next(e)
-        await before
-        return await display($, e, answer)
-      } catch (error) {
-        // A reply whose final flush failed is not kept, so the session is read again when it is drawn.
-        if (e.final) sessionKept = undefined
-        throw error
-      }
-    })()
-    const settled = flush.then(
-      () => undefined,
-      () => undefined,
-    )
-    flushes.set(e.message_id, settled)
-    void settled.then(() => flushes.get(e.message_id) === settled && flushes.delete(e.message_id))
-    return flush
-  })
+  if (filtersStreaming)
+    on('classic.MessageDisplay', ($, e, next) => {
+      const before = flushes.get(e.message_id)
+      const flush = (async () => {
+        try {
+          const answer = await next(e)
+          await before
+          return await display($, e, answer, startsOn)
+        } catch (error) {
+          // A reply whose final flush failed is not kept, so the session is read again when it is drawn.
+          if (e.final) sessionKept = undefined
+          throw error
+        }
+      })()
+      const settled = flush.then(
+        () => undefined,
+        () => undefined,
+      )
+      flushes.set(e.message_id, settled)
+      void settled.then(() => flushes.get(e.message_id) === settled && flushes.delete(e.message_id))
+      return flush
+    })
 
   // Whether this load of the plugin still waits for Claude Code to ask for the guide, until it asks
   // or the reader is told it has not; and the reply that stood last when a prompt from the composer
@@ -493,27 +533,35 @@ export const register: Register = (on, options) => {
   // again for every prompt, after prompt.submit in the terminal and before it in a stream-json
   // session. So a reply that has come since such a prompt, with the wait still on, was written
   // without the guide. Kept here, not in plugin state, so that each load starts the wait over.
-  let isAwaitingGuideAsk = true
+  let isAwaitingGuideAsk = sendsGuide
   let replyAtPrompt: string | undefined
-  on('prompt.compose', async ($, e, next) => {
-    isAwaitingGuideAsk = false
-    const composed = await next(e)
-    // Where the plugin's output style is active, Claude Code already sends the guide in the system prompt.
-    if (e.surfaces.length === 0 || e.outputStyle?.name === OUTPUT_STYLE) return composed
+  if (sendsGuide)
+    on('prompt.compose', async ($, e, next) => {
+      isAwaitingGuideAsk = false
+      const composed = await next(e)
+      // Where stretchtext is off or the plugin's output style is active, skip the system-prompt section.
+      if (!(await isOn($, startsOn)) || e.surfaces.length === 0 || e.outputStyle?.name === OUTPUT_STYLE) return composed
 
-    return {
-      sections: [
-        ...composed.sections,
-        { id: 'cc-stretch:guide', text: await guideOf($, trialGuide), scope: 'session' },
-      ],
-    }
-  })
+      return {
+        sections: [
+          ...composed.sections,
+          { id: 'cc-stretch:guide', text: await guideOf($, trialGuide), scope: 'session' },
+        ],
+      }
+    })
 
   on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind !== 'composer') return next(e)
 
     const opened = await read($, seen)
     const reply = lastReply(await $.session.messages())
+    await update($, seen, () => [])
+    await update($, newestReply, () => '')
+    await update($, lettering, () => null)
+    if (!(await isOn($, startsOn))) {
+      replyAtPrompt = reply
+      return next(e)
+    }
     // A stretch that is not a link is drawn open, so it is neither opened nor unopened. Each is named
     // as its paragraph draws it, where a lone period is named with the words before it.
     const written = paragraphsOf(reply)
@@ -526,17 +574,12 @@ export const register: Register = (on, options) => {
           .map(stretch => openedOf(stretch, names))
       })
     const unopened = written.filter(stretch => !opened.some(was => isSameStretch(was, stretch)))
-    await update($, seen, () => [])
-    await update($, newestReply, () => '')
-    await update($, lettering, () => null)
     // Said once, in a dim line of the transcript that is not sent to Claude (`$.ui.log`, by the plugin
     // API types that Claude Code 2.1.294 and 2.1.302 wrote), unless the output style already supplied it.
     if (isAwaitingGuideAsk && replyAtPrompt !== undefined && reply !== '' && reply !== replyAtPrompt) {
       isAwaitingGuideAsk = false
       const hasStretch = stretches(parse(reply)).some(isOpenable)
-      const activeStyle = hasStretch
-        ? OUTPUT_STYLE
-        : String((await $.config.list().catch(() => [])).find(row => row.key === 'outputStyle')?.value ?? '')
+      const activeStyle = hasStretch ? OUTPUT_STYLE : await outputStyleOf($)
       if (activeStyle !== OUTPUT_STYLE) $.ui.log(GUIDE_SKIPPED_NOTE)
     }
     replyAtPrompt = reply
@@ -573,9 +616,11 @@ export const register: Register = (on, options) => {
       if (all.length === 0) return next(e)
     }
 
+    const isOff = !(await isOn($, startsOn))
+
     // The desktop app draws markdown links and hands a press on one to the plugin: the whole block is
     // one Markdown whose closed stretches are links that open in place, each open one ending in a «.
-    if (e.surface === 'desktop') {
+    if (e.surface === 'desktop' && !isOff) {
       const { Markdown } = $.ui.resolve(e)
       const member = `${e.requestId}#desktop`
       const open = memberOf(openStretches, { requestId: member })
@@ -590,12 +635,13 @@ export const register: Register = (on, options) => {
         if (stretch?.long === undefined || (action !== 'open' && action !== 'close')) return
         const { key, long } = stretch
         const isOpening = action === 'open'
+        const duration = durationOf(long, motion)
         // A long form of several lines opens and closes at once, as a block of markdown half arrived
         // (a list mark alone, a fence not closed) is drawn as another block; so does any long form
-        // where the engine has no clock to pace a growth by.
-        const startedAt = writeOpen(long).trim().includes('\n') ? undefined : await timeOf($)
+        // under instant motion or where the engine has no clock to pace a growth by.
+        const startedAt = duration === 0 || writeOpen(long).trim().includes('\n') ? undefined : await timeOf($)
         // A growth that could not start leaves the press to open or close at once.
-        if (startedAt !== undefined) await growInDesktop($, member, { key, isOpening, startedAt, duration: durationOf(long) }).catch(() => undefined)
+        if (startedAt !== undefined) await growInDesktop($, member, { key, isOpening, startedAt, duration }).catch(() => undefined)
         // A closing leaves the stretches inside it open while it shrinks, as the terminal does: what
         // they still hold in the list is dropped when the stretch next opens.
         await update($, open, list => (isOpening ? [...withoutStretch(list, key), key] : list.filter(k => k !== key)))
@@ -607,7 +653,7 @@ export const register: Register = (on, options) => {
     }
 
     const marker = e.props.isFirstOfReply ? '⏺ ' : '  '
-    if (canPress(e)) {
+    if (!isOff && canPress(e)) {
       // A paragraph holding a stretch is drawn by a Client, on the screen's side; the rest is
       // Claude Code's own markdown.
       const { Box, Button, Client, Markdown, Text } = $.ui.resolve(e)
@@ -649,6 +695,7 @@ export const register: Register = (on, options) => {
             letters: shown === null ? null : { action: shown.action, keys },
             look: drawnLook,
             highlights: placed === undefined ? {} : highlightsOf(placed, palette),
+            motion,
           }
           return <Client key={key} module="./reply.tsx" props={props} width="100%" />
         }),
@@ -671,16 +718,17 @@ export const register: Register = (on, options) => {
       )
     }
 
-    // Where a press is not known to land, every stretch is drawn open and nothing is hidden; on the
-    // main screen the first such reply says why.
+    // Where a press is not known to land, or stretchtext is switched off, every stretch is drawn open;
+    // on the main screen while stretchtext is on, the first such reply says why.
     const { Box, Markdown, Text } = $.ui.resolve(e)
-    if (isMainScreen(e)) notedRequest ??= e.requestId
+    const isNoted = !isOff && isMainScreen(e)
+    if (isNoted) notedRequest ??= e.requestId
     return (
       <Box flexDirection="row">
         <Text>{marker}</Text>
         <Box flexDirection="column" flexShrink={1}>
           <Markdown text={writeOpen(parts)} />
-          {isMainScreen(e) && notedRequest === e.requestId && <Text dimColor>{MAIN_SCREEN_NOTE}</Text>}
+          {isNoted && notedRequest === e.requestId && <Text dimColor>{MAIN_SCREEN_NOTE}</Text>}
         </Box>
       </Box>
     )
@@ -742,11 +790,11 @@ export const register: Register = (on, options) => {
   })
 
   // A change to the prompt box that is not an edit, such as a recalled history entry or a clear,
-  // puts the letters away too. As of Claude Code 2.1.295 a module that names an event the engine
-  // lacks is refused whole, and prompt.change came in 2.1.300, so this hook stands on prompt.* and
-  // acts on that event only.
-  on('prompt.*', async ($, e, next) => {
-    if (next.event === 'prompt.change' && (await read($, lettering)) !== null) await update($, lettering, () => null)
+  // puts the letters away too. Hooked by exact name (`prompt.change`, Claude Code 2.1.300+) rather
+  // than `prompt.*`, so managed setups do not report skipped prompt.context, prompt.section and
+  // prompt.attachment hooks (as of Claude Code 2.1.309).
+  on('prompt.change', async ($, e, next) => {
+    if ((await read($, lettering)) !== null) await update($, lettering, () => null)
     return next(e)
   })
 }
