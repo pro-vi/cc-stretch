@@ -40,10 +40,12 @@ Checkbox marks a ticket consumed (plan written, or direct commit landed).
 - [ ] **long-session-drift** — Claude keeps writing stretches deep in a long session · verdict: defer · signal: `node bench/depth.ts` on a reader's transcripts · promote when: its counts show long replies that were sent the guide going plain
 - [ ] **copy-on-select** — the plugin's selection copies when Claude Code's own would · verdict: pending · needs: a design call on whether a drag or double-click in a paragraph the plugin draws follows "Copy on select"
 - [ ] **windows-link-opener** — on Windows a ctrl- or alt-click on a link in a paragraph that holds a stretch opens it · verdict: pending · needs: a live session on Windows
-- [ ] **desktop-before-2.1.300** — the desktop app on a bundled Claude Code before 2.1.300 shows stretches with 0.5.3 · verdict: pending · needs: a look at the desktop app while it bundles 2.1.295 or 2.1.299
+- [ ] **desktop-before-2.1.300** — the desktop app on a bundled Claude Code before 2.1.300 shows stretches with 0.5.3 · verdict: drop · superseded in 0.7.0 (exact `prompt.change` requires Claude Code 2.1.300+)
 - [ ] **live-checks-theme** — the live checks pass whatever theme the person has set · verdict: direct
 - [ ] **marks-while-growing** — while a stretch grows or shrinks, no frame draws a mark the finished text hides, or hides one it draws · verdict: defer · signal: none · promote when: a stray backtick, or words drawn italic that finish upright, shows in a recorded take, or a reader reports one
 - [ ] **unpaired-bold** — a `**` with no closing `**` on its line is text · verdict: defer · signal: none · promote when: a reader reports a line gone bold after a `**`
+- [ ] **pi-ctrl-t-demoted-copy** — toggling thinking blocks at the same width after a repeated unowned reply shows no extra copy · verdict: defer · signal: none · promote when: Pi exposes a hook or invalidation on thinking-block toggle
+- [ ] **copy-or-start-trial** — live trial of the `copy-or-start` long-form variant against the 0.6.0 guide · verdict: pending · needs: a 30+ session `trialGuide` split separate from 0.7.0
 
 ## plugin-folder
 
@@ -627,6 +629,12 @@ mine (Claude Code 2.1.300 to 2.1.322, nearly all Opus 5.5):
 So no reminder is added. Not checked: a terse output style, which the report's sessions may have
 used; the guide bullet it proposes names one.
 
+Refreshed in `bench/REPORT.md` §5 across 1,787 working transcripts (335 recorded test/demo
+transcripts excluded, measuring rendered `full` words >= 150): 92% stretched overall when guided
+(3,752 of 4,074), dipping from 95% to 81% paired within-session at 400k+ context tokens (32
+sessions), and 79% after a stretched long reply against 65% after a plain long reply paired within
+57 sessions.
+
 ## copy-on-select
 
 A drag or double-click in a paragraph the plugin draws copies its text when the button comes up.
@@ -646,6 +654,8 @@ the live check runs on macOS, so neither the choice nor the command has run on W
 From 0.5.3 the hooks module loads in Claude Code 2.1.293 and 2.1.295, checked with `claude -p`
 ([#17](https://github.com/pro-vi/cc-stretch/issues/17)). Whether the desktop app with such a
 version then shows stretches is not checked; `desktop-first-request` holds one reason it might not.
+Superseded in 0.7.0: hooking `prompt.change` by exact name raises the minimum Claude Code version to
+2.1.300+.
 
 ## live-checks-theme
 
@@ -683,3 +693,23 @@ the same way until they were made to wait for their closing mark
 ([#23](https://github.com/pro-vi/cc-stretch/issues/23)). Bold was left alone because a
 `**bold phrase**` whose last word has yet to arrive in a growing stretch would otherwise show its
 `**`; the fix for `marks-while-growing` removes that reason.
+
+## pi-ctrl-t-demoted-copy
+
+In `@earendil-works/pi-coding-agent` 0.87.1, when a stretched reply renders owned at width `W` and a
+later turn repeats the exact same trimmed text unowned (demoting the text), pressing `Ctrl+T`
+(`AssistantMessageComponent.setHideThinkingBlock`) rebuilds the native `Markdown` child immediately
+without resizing or invalidating sibling `CustomEntryComponent` instances. Until the next resize or
+invalidation, the earlier turn briefly renders twice plain (three visible copies across two turns);
+resizing restores two. Revisit if Pi adds an entry/message ID to `registerMarkdownTransformer` or an
+invalidation hook for thinking-visibility toggles.
+
+## copy-or-start-trial
+
+The `copy-or-start` variant in `bench/guides.ts` (replacing the `copy-then-add` bullet with a hybrid
+that allows inline growth on phrases while starting multi-sentence and closing-block expansions with
+the exact short form) cut `keeps-short-words` breaks from 6/12 to 2/12 (+10% skim must-know points)
+on 12 synthetic tasks (`bench/ab.ts`, 1 repeat, Opus 5.5 on Claude Code 2.1.339), while nudging
+judged labels from 0/22 (0%) to 2/26 (8%) on 6 paired deep mid-session replays (`bench/resend.ts
+--no-tools`). Kept separate from 0.7.0 pending a `trialGuide` live split across 30+ sessions per
+guide.
