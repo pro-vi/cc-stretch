@@ -1,6 +1,6 @@
 {
   "name": "cc-stretch",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Stretchtext replies for Claude Code: short by default, each phrase grows in place when you click it",
   "types": "./types/index.d.ts",
   "userConfig": {

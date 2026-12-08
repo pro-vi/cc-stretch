@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.7.0 — 2026-12-08
+
+- **Managed, Team, and Enterprise accounts:** cc-stretch now ships an output style,
+  `output-styles/stretchtext.md` (`keep-coding-instructions: true`), matching `hooks/guide.ts` byte
+  for byte. Where `cc-plugin-sec-default` skips `prompt.compose`, selecting
+  `/output-style cc-stretch:stretchtext` delivers the stretchtext guide without bypassing the hook
+  policy; when active, `prompt.compose` skips adding a second copy and the skipped-guide line stays
+  hidden ([#3](https://github.com/pro-vi/cc-stretch/issues/3),
+  [#21](https://github.com/pro-vi/cc-stretch/issues/21); approach contributed by `@kylesnowschwartz`).
+- **Zero-warning managed hook controls:** hooks `prompt.change` by exact name instead of `prompt.*`
+  (requires Claude Code 2.1.300 or later), dropping three extra skipped-hook warnings on managed
+  setups. Two new settings, `systemPromptGuide` and `filterWhileStreaming` (both default `true`),
+  leave `prompt.compose` and `classic.MessageDisplay` unregistered when set to `false` (checked in
+  Claude Code 2.1.339).
+- **Whole-paragraph fold arrows and `motion`:** a stretch that is an entire paragraph draws `▸ `
+  (closed) or `▾ ` (open) in a two-cell post-layout gutter beside its first non-blank markdown
+  block, with `alt+↓` / `alt+↑` jump letters drawn over the arrow rather than the first word
+  ([#21](https://github.com/pro-vi/cc-stretch/issues/21), co-authored with `@kylesnowschwartz`).
+  Framing the gutter after layout keeps shared words at the same coordinates when opening into a
+  heading, aligns consecutive list items and blockquotes, skips leading blank lines, keeps both
+  gutter cells clickable on narrow wraps, leaves cell 2 free so clicking the first letter of an
+  open section selects rather than collapses, and omits the synthetic two-space gutter when
+  drag-copying framed code fences or tables. A new `motion` setting chooses `grow` (default, 0.45
+  to 1.4 seconds), `fast` (0.2 seconds), or `instant` (0 seconds) in terminal and desktop.
+- **Session switch and local launcher:** `/cc-stretch:stretch [on|off]` toggles folding and new
+  plugin guide injection for the current session, alongside `startOn` (default `true`; when `false`,
+  sessions start open and quiet unless `cc-stretch:stretchtext` is selected). Turning stretchtext
+  off notes when `cc-stretch:stretchtext` is still selected (advising `/output-style default`) and
+  that Claude Code's system-prompt snapshot (as of 2.1.339) keeps sending an earlier guide until a
+  new session unless snapshots are disabled. `scripts/try` launches a local checkout with the
+  installed marketplace copy disabled.
+- **Pi coding-agent extension (`pi/`):** reuses `hooks/parse.ts` and `hooks/guide.ts` (checked
+  against `@earendil-works/pi-coding-agent` 0.87.1), adding the guide via
+  `systemPromptOptions.sections.stretchtext`, `/stretch [open|close|on|off|status]`, and hidden
+  reading notes. Reconciles whole-message ownership across live turns, `/tree`, compaction,
+  `/reload` (mounting before `session_start`), and saved mixed replies so repeated unowned replies
+  stay visible and mixed plain/thinking replies stay in order; preserves width-aware handback
+  across `Ctrl+O` rebuilds, guards fold commands while off, avoids stale reading-note fallback past
+  plain replies, and places opening and closing `«` markers outside GFM table cells. Known Pi
+  0.87.1 limitation: after a repeated unowned reply demotes an earlier owned one, pressing `Ctrl+T`
+  at the exact same width briefly shows an extra plain copy of the earlier turn until the next
+  resize.
+- **Selection, anchoring, and GFM table closers:** dragging after a double-click now extends the
+  selection word by word in either direction and copies on release
+  ([#27](https://github.com/pro-vi/cc-stretch/issues/27), reported by `@rixo`). Identifiers
+  followed directly by `(` or `[` (such as `orders` growing into
+  `orders(organization_id, created_at)`) and parenthesized words stay anchored on the identifier
+  while arguments grow after it, matching `bench/rules.ts`. `withCloser` separates `«` after full
+  GFM tables (including optional outer pipes, blockquoted tables, 1- and 2-dash delimiters,
+  header-only, single-column, escaped pipes, and pipeless continuation rows) while skipping
+  interrupted endings.
+- **Benchmark audit and refreshed public numbers:** overhauled `bench/` (`bench/REPORT.md`) with
+  separated blind coverage judging (7 judge controls verified upfront), clause-bound number and
+  negation recall, aligned reading-note denominators, exclusion of recorded test and demo sessions,
+  within-session paired context-depth and stickiness counts, multi-turn tasks with exact wire
+  reading notes, `resend.ts --no-tools`, and streaming flush/provenance guards. Updated `README.md`
+  to report `0.6.0` numbers (replay: 28% skim vs 17% on `0.1.0`, 87% top-3 / 69% all-point
+  coverage; native working sessions: 49% closed across 150 stretched replies in 41 sessions, 53%
+  read after clicks on the 102 noted replies). The shipped guide text itself stays unchanged from
+  `0.6.0`; `copy-or-start` and `start-verbatim` variants were added to `bench/guides.ts`.
+
 ## 0.6.0 — 2026-12-01
 
 - Far fewer short forms are only a label: a short form the reader has to open to learn anything,
