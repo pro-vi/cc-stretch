@@ -149,20 +149,14 @@ export function foldArrow(action: Action, key: string): string {
   return `${START}fold-${action}${SEP}${key}${SEP}${foldGlyph(action === 'close')} ${END}`
 }
 
-// A line that starts with a whole-paragraph stretch's arrow, pressable or not: wrapped rows align
-// under the words after the arrow.
-const FOLD_LINE = /^\s*(?:\ufdd0[^\ufdd1]*\ufdd1[^\ufdd1]*\ufdd1)?[▸▾] /
-const DISPLAY_MARKS = /\ufdd3[^\ufdd1]*\ufdd1|[\ufdd4-\ufdd6]/g
+/** A whole-paragraph stretch's two-cell fold gutter, placed beside the laid-out first block. */
+export type FoldGutter = { isOpen: boolean; link?: { action: Action; key: string } }
 
-/**
- * Whether `line` starts a markdown block that text before it on the line would undo: a rule, a
- * heading, a quote, a list item, a table row or a code fence. Strips tint and arriving markers first
- * so mid-growth frames keep block alignment.
- */
-export function startsBlock(line: string): boolean {
-  const plain = line.replace(DISPLAY_MARKS, '')
-  return isRule(plain) || HEADING.test(plain) || QUOTE.test(plain) || LIST_ITEM.test(plain) || TABLE_ROW.test(plain) || openingFence(plain) !== undefined
-}
+// A line that starts with a whole-paragraph stretch's arrow, pressable or not: wrapped rows align
+// under the words after the arrow (for direct callers passing `foldArrow(...)`).
+const FOLD_LINE = /^\s*(?:\ufdd0[^\ufdd1]*\ufdd1[^\ufdd1]*\ufdd1)?[▸▾] /
+const GFM_TABLE_DELIM = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/
+const UNESCAPED_PIPE = /(^|[^\\])\|/
 
 /**
  * The stretch a paragraph is made of, when it holds nothing else but white space and is drawn as a
@@ -447,20 +441,55 @@ export function withoutStretch(open: readonly string[], key: string): string[] {
  */
 export function withCloser(long: string, closer: string, gap: string): string {
   const trimmed = long.trimEnd()
-  const last = lineOf(trimmed.slice(trimmed.lastIndexOf('\n') + 1)).text
-  return TABLE_ROW.test(last) ? `${trimmed}${gap}${closer}` : closeAfter(long, closer, gap)
+  const lines = trimmed.split('\n').map(raw => lineOf(raw).text)
+  const last = lines.at(-1) ?? ''
+  if (TABLE_ROW.test(last)) return `${trimmed}${gap}${closer}`
+  if (UNESCAPED_PIPE.test(last)) {
+    for (let i = lines.length - 2; i >= 0; i -= 1) {
+      const line = lines[i] ?? ''
+      if (line.trim() === '') break
+      if (GFM_TABLE_DELIM.test(line)) return `${trimmed}${gap}${closer}`
+    }
+  }
+  return closeAfter(long, closer, gap)
 }
 
-/** The rows `text` takes in a region `columns` cells wide. */
-export function layout(text: string, columns: number): Row[] {
+/**
+ * The rows `text` takes in a region `columns` cells wide. When `gutter` is given, the first
+ * markdown block is laid out two cells narrower and framed beside the two-cell fold gutter (`▸ ` /
+ * `▾ ` on row 0, two spaces on any remaining rows of that first block) so block syntax stays on row
+ * 0 without shifting shared words downward or losing the gutter's second clickable cell.
+ */
+export function layout(text: string, columns: number, gutter?: FoldGutter): Row[] {
   const width = Math.max(10, columns)
   const rows: Row[] = []
+  let inFirstBlock = gutter !== undefined
+  let firstRow = true
+  const gutterRun = (): Run => ({
+    text: `${foldGlyph(gutter?.isOpen === true)} `,
+    ...(gutter?.link !== undefined && { link: { ...gutter.link, isFold: true } }),
+  })
+  const push = (blockRows: Row[], endsBlock: boolean) => {
+    if (!inFirstBlock) {
+      rows.push(...blockRows)
+      return
+    }
+    for (const row of blockRows) {
+      const framed: Row = [firstRow ? gutterRun() : { text: '  ' }, ...row]
+      firstRow = false
+      const cont = continuations.get(row)
+      if (cont !== undefined) continuations.set(framed, { join: cont.join, lead: cont.lead + 2 })
+      rows.push(framed)
+    }
+    if (endsBlock) inFirstBlock = false
+  }
+  const rowWidth = () => (inFirstBlock ? Math.max(8, width - 2) : width)
   let fence: string | undefined
   // The table rows met since the last line of another kind: a table is laid out whole, once it ends.
   let table: Line[] = []
   const endTable = () => {
     if (table.length === 0) return
-    rows.push(...tableRows(table, width))
+    push(tableRows(table, rowWidth()), true)
     table = []
   }
   for (const marked of text.split('\n')) {
@@ -471,8 +500,12 @@ export function layout(text: string, columns: number): Row[] {
     }
     endTable()
     if (fence !== undefined) {
-      if (closesFence(line.text, fence)) fence = undefined
-      else rows.push(...cutRows([{ text: `  ${line.text}`, code: true }], width))
+      if (closesFence(line.text, fence)) {
+        fence = undefined
+        if (inFirstBlock && !firstRow) inFirstBlock = false
+      } else {
+        push(cutRows([{ text: `  ${line.text}`, code: true }], rowWidth()), false)
+      }
       continue
     }
     const marker = openingFence(line.text)
@@ -480,9 +513,10 @@ export function layout(text: string, columns: number): Row[] {
       fence = marker
       continue
     }
-    rows.push(...rowsOf(line, width))
+    push(rowsOf(line, rowWidth()), true)
   }
   endTable()
+  if (gutter !== undefined && firstRow) rows.push([gutterRun()])
 
   return rows
 }
@@ -980,7 +1014,7 @@ function wrap(runs: Run[], width: number, first: string, rest: string, isDimLead
   const breakRow = (isAtSpace = false) => {
     const last = row.at(-1)
     let join = isAtSpace ? ' ' : ''
-    if (last !== undefined && !isBare) {
+    if (last !== undefined && !isBare && last.link?.isFold !== true) {
       const trimmed = last.text.trimEnd()
       if (trimmed !== last.text) join = ' '
       last.text = trimmed

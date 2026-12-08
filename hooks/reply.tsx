@@ -2,8 +2,8 @@ import type { ClientModule, ClientPointerEvent, ClientSurface, TextProps } from 
 
 import { durationOf, grow } from './grow'
 import type { Motion } from './grow'
-import { continuationOf, foldArrow, foldGlyph, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, sectionOf, startsBlock, targetsIn, tint, widthOf, withCloser, withLeadIns, withoutStretch } from './layout'
-import type { Action, OpenedStretch, Row, Run } from './layout'
+import { continuationOf, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, sectionOf, targetsIn, tint, widthOf, withCloser, withLeadIns, withoutStretch } from './layout'
+import type { Action, FoldGutter, OpenedStretch, Row, Run } from './layout'
 import { isLinkable, parse } from './parse'
 import { DEFAULT_LOOK, drawsHighlight, lookProps } from './look'
 import type { Hex } from './contrast'
@@ -147,7 +147,14 @@ const Reply: ClientModule<ReplyProps, State> = (props, surface) => {
   const segments = parse(props.text)
   // Read through Maps, which hold own keys only: a stretch keyed `constructor` must not find Object's.
   const tints = new Map(Object.entries(props.tints))
-  const laid = layout(compose(segments, state, tints), surface.columns > 0 ? surface.columns : 80)
+  const section = sectionOf(segments)
+  const isSectionOpen = section !== undefined && state.open.includes(section.key)
+  const gutter: FoldGutter | undefined = section === undefined
+    ? undefined
+    : state.growth?.key === section.key
+      ? { isOpen: state.growth.isOpening }
+      : { isOpen: isSectionOpen, link: { action: isSectionOpen ? 'close' : 'open', key: section.key } }
+  const laid = layout(compose(segments, state, tints), surface.columns > 0 ? surface.columns : 80, gutter)
   const lettering = lettered(laid, letters)
   drawn.set(surface, { laid, rows: lettering, segments })
   const rows = state.selection === null ? lettering : selected(lettering, laid, state.selection)
@@ -178,21 +185,15 @@ export default Reply
 
 /**
  * The paragraph as the reader sees it now: closed stretches as pressable short forms, open ones in
- * full then a «, the words each added in its tint. A paragraph made of one stretch has a fold arrow
- * before it: ▸ closed, ▾ open, pressable as the stretch is, and plain while it grows.
+ * full then a «, the words each added in its tint. A whole-paragraph stretch's fold gutter is
+ * added by `layout` so block markdown on row 0 stays aligned with its short form.
  */
 function compose(segments: Segment[], state: State, tints: ReadonlyMap<string, Tint>): string {
-  const section = sectionOf(segments)
-  // A long form that starts with a block, such as a rule, table or list, starts on the line after its arrow.
-  const withArrow = (stretch: Stretch, drawn: string): string => {
-    const arrow = state.growth?.key === stretch.key ? `${foldGlyph(state.growth.isOpening)} ` : foldArrow(state.open.includes(stretch.key) ? 'close' : 'open', stretch.key)
-    return `${arrow}${startsBlock(drawn.split('\n', 1)[0] ?? '') ? '\n' : ''}${drawn}`
-  }
   // The lead-in words of a link with no words of its own open it too, also while another stretch
   // grows: `layout` never lets half a code span or link drawn by that growth run over their marks.
   const write = (parts: Segment[], isParagraphEnd = false): string =>
     withLeadIns(parts, stretch => !state.open.includes(stretch.key), isParagraphEnd)
-      .map(part => (typeof part === 'string' ? part : part === section ? withArrow(part, draw(part)) : draw(part)))
+      .map(part => (typeof part === 'string' ? part : draw(part)))
       .join('')
   const draw = (stretch: Stretch): string => {
     if (stretch.long === undefined || !stretch.isClosed) return stretch.short

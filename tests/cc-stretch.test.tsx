@@ -6,7 +6,7 @@ import { durationOf, FAST_MS, grow, motionOf } from '../hooks/grow'
 import { contrastOn } from '../hooks/contrast'
 import { GUIDE, takesTrialGuide } from '../hooks/guide'
 import { DEFAULT_LOOK, lookOf, marksSetting } from '../hooks/look'
-import { asArriving, frameAsMarkdown, hrefAt, layout, leadInOf, link, linkAt, namesOf, sectionOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
+import { asArriving, foldArrow, frameAsMarkdown, hrefAt, layout, leadInOf, link, linkAt, namesOf, sectionOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
 import { closeAfter, hideLongForms, newStreamState, paragraphsOf, parse, stretches } from '../hooks/parse'
 import type { Stretch } from '../hooks/parse'
 import Reply from '../hooks/reply'
@@ -3013,6 +3013,51 @@ describe('fold arrows', () => {
     expect(hinted.find(piece => piece.props.backgroundColor === 'error')?.text).toBe('a')
     expect((await rowsOf(ui))[0]).toMatch(/^a Count/)
     await ui.unmount()
+  })
+
+  test('a whole-paragraph stretch opening into a heading keeps its shared sentence at the exact same coordinates', async $ => {
+    const text = '{{The checks passed.|## The checks passed.\n\nAll details are available in the run log.}}'
+    const ui = await mountReply($, FULLSCREEN, text)
+    const locate = async () => {
+      const rows = await rowsOf(ui)
+      const y = rows.findIndex(row => row.includes('The checks passed.'))
+      const row = rows[y] ?? ''
+      return { x: widthOf(row.slice(0, row.indexOf('The checks passed.'))), y }
+    }
+    const before = await locate()
+    expect(before).toEqual({ x: 2, y: 0 })
+    await pressOn(ui, 'The checks passed.')
+    for (const stepMs of [120, 150, 200, 1500]) {
+      await ui.advance(stepMs)
+      expect(await locate()).toEqual(before)
+    }
+    expect(await textIn(ui)).toContain('All details are available in the run log. «')
+    await pressOn(ui, '▾')
+    await ui.advance(2000)
+    expect(await locate()).toEqual(before)
+    await ui.unmount()
+  })
+
+  test('a narrow fold gutter keeps both arrow and trailing space clickable while leaving cell 2 unclaimed', async () => {
+    for (const action of ['open', 'close'] as const) {
+      const key = 'section'
+      const body = action === 'open' ? link('open', key, 'abcdefghij seven') : 'abcdefghij seven'
+      const direct = layout(foldArrow(action, key) + body, 10)
+      expect(linkAt(direct, 0, 0)?.action).toBe(action)
+      expect(linkAt(direct, 1, 0)?.action).toBe(action)
+      expect(linkAt(direct, 2, 0)).toBeUndefined()
+
+      const framed = layout(body, 10, { isOpen: action === 'close', link: { action, key } })
+      expect(linkAt(framed, 0, 0)?.action).toBe(action)
+      expect(linkAt(framed, 1, 0)?.action).toBe(action)
+      if (action === 'close') expect(linkAt(framed, 2, 0)).toBeUndefined()
+    }
+  })
+
+  test('withCloser separates the closer after a GFM table without leading pipes', async () => {
+    const table = 'Metric | Value\n--- | ---\nReproductions | 2'
+    expect(withCloser(table, '«', '\n\n')).toBe(`${table}\n\n«`)
+    expect(withCloser('Run `a | b`.', '«', '\n\n')).toBe('Run `a | b`. «')
   })
 })
 
