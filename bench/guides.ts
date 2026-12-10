@@ -48,6 +48,7 @@ const AFTER_COPY = '- To write a long form, copy its short form'
 const AFTER_SERIES = '- A short form says what its long form says'
 const SERIES_NAMED = `- A short form says what its long form says, in fewer words, however many that takes. When the long form is a plan or a series, its short form is that series with each part named in a few words. A count of the parts ("three fixes"), a word for what remains ("the rest", "a few follow-ups") and a sentence that only announces them are not short forms: name each part. ${SERIES_EXAMPLE}`
 const SERIES_SHORT = `- A short form states the substance of its long form. For a plan or series, briefly name every part; a count, "the rest," or an announcement is not enough. ${SERIES_EXAMPLE}`
+const SERIES_NO_COLON = `- A short form says what its long form says, in fewer words, however many that takes. When the long form is a plan or a series, its short form is that series with each part named in a few words. A bare label ("Cause:", "What changed:"), a count ("three fixes"), a vague tail ("the rest", "a few follow-ups") and an announcement sentence are not short forms: keep any label outside the stretch and name each part or state the point inside it (write "- Cause: {{the matcher checked one field.|the fuzzy matcher checked the whole query against one field at a time.}}", never "- {{Cause:|Cause: ...}}"). ${SERIES_EXAMPLE}`
 const COPY_SHORT = '- Write the long form by copying the short form, then adding words without deleting, replacing or reordering any. If necessary, revise the short form first.'
 /** Each variant as the lines it adds and the bullet each goes after, in reading order. */
 const RECIPES: Readonly<Record<string, readonly (readonly [anchor: string, line: string])[]>> = {
@@ -120,6 +121,8 @@ const closingFirstGuide = withClosingGistFirst(GUIDE)
 const seriesFirstGuide = withReplaced(GUIDE, AFTER_SERIES, SERIES)
 /** The plugin's guide with the two lines it took up from series-named in fewer words, and the same example. */
 const seriesShortGuide = withReplaced(withReplaced(GUIDE, AFTER_SERIES, SERIES_SHORT), AFTER_COPY, COPY_SHORT)
+/** Folds the bare-label/colon-tag ban and an inline-growing contrast directly into the series bullet (no extra bullet). */
+const seriesNoColonGuide = withReplaced(GUIDE, AFTER_SERIES, SERIES_NO_COLON)
 const READING_NOTE_PARAGRAPH = '\n\nWith each of the reader\'s messages you are told which stretches they opened. Do not assume they read a long form they did not open; if it matters to what they asked, say it again.'
 if (!GUIDE.endsWith(READING_NOTE_PARAGRAPH)) throw new Error('GUIDE no longer ends with the reading-note paragraph')
 /** The plugin's guide without its final reading-note instruction, for testing multi-turn reading notes. */
@@ -188,6 +191,7 @@ export const VARIANTS: Readonly<Record<string, string>> = {
   /** Tried without the copy line, which the plugin's guide has since taken up, so series-gist now equals series-copy. Named after it, so a count that meets this text calls it series-copy. */
   'series-gist': seriesFirstGuide,
   'series-short': seriesShortGuide,
+  'series-no-colon': seriesNoColonGuide,
   'closing-gist-first': closingFirstGuide,
   /** Tried as series-named with the closing bullet reworded; series-named now equals g0, so this equals closing-gist-first. */
   'series-named-closing': closingFirstGuide,

@@ -610,6 +610,7 @@ describe('tasks and guide variants', () => {
       return guideRows.filter((row, at) => row !== rows[at]).map(row => row.slice(0, 30))
     }
     expect(reworded('series-copy')).toEqual(['- A short form says what its l'])
+    expect(reworded('series-no-colon')).toEqual(['- A short form says what its l'])
     expect(reworded('series-short')).toEqual(['- A short form says what its l', '- To write a long form, copy i'])
     expect(reworded('copy-or-start')).toEqual(['- To write a long form, copy i'])
     const verbatimRows = (VARIANTS['start-verbatim'] ?? '').split('\n')
