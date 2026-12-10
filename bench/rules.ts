@@ -7,7 +7,7 @@
 // And `dropsWords`, the test `keeps-short-words` makes of one stretch, which the live count makes again.
 import { growthOf } from '../hooks/grow.ts'
 import { HEADING, LIST_ITEM, QUOTE, TABLE_ROW } from '../hooks/layout.ts'
-import { drawnAs, isOpenable, isRule, parse, stretches } from '../hooks/parse.ts'
+import { drawnAs, isOpenable, isRule, openingFence, parse, stretches } from '../hooks/parse.ts'
 import type { Segment, Stretch } from '../hooks/parse.ts'
 import { draw, words } from './measure.ts'
 import type { Layout } from './tasks.ts'
@@ -18,6 +18,7 @@ export type RuleId =
   | 'short-form-has-words'
   | 'adds-words'
   | 'not-in-heading-or-table'
+  | 'no-dangling-colon'
   | 'no-stretch-in-short-reply'
   | 'items-stay-visible'
   | 'series-in-view'
@@ -101,6 +102,14 @@ export const RULES: readonly Rule[] = [
       return line && `a stretch sits in the heading or table row ${quoted(unmarked(line))}`
     },
   },
+  // As written by Opus 5.5 under Claude Code 2.1.340–2.1.341: a bare topic tag ending in a colon whose
+  // payload sits inside the stretch (`- {{Cause:|Cause: ...}}`), leaving a dangling colon in view.
+  {
+    id: 'no-dangling-colon',
+    bullet: 'A short form says what its long form says, in fewer words, however many that takes.',
+    appliesTo: () => true,
+    breach: danglingColon,
+  },
   {
     id: 'no-stretch-in-short-reply',
     bullet: 'A reply that is already short needs no stretches.',
@@ -167,6 +176,52 @@ function read(text: string): Read {
   const full = draw(parts, 'all', mark).split('\n')
 
   return { parts, all: stretches(parts), links, skim, full }
+}
+
+const endsWithColon = (text: string) => /[:：]$/.test(text.trim().replace(/[*_]+$/g, '').trim())
+const finishesClause = (text: string) => {
+  const trimmed = text.trim()
+  return trimmed.includes('\n') || /[.!?。！？](?:['")\]”’）］*_`]*)$/.test(trimmed)
+}
+const isIntroducedBlock = (line: string | undefined, parentIndent: number | null, inQuote: boolean): boolean => {
+  if (line === undefined || isRule(line)) return false
+  const indent = line.length - line.trimStart().length
+  if (parentIndent !== null) return indent > parentIndent
+  return LIST_ITEM.test(line) || openingFence(line) !== undefined || (!inQuote && QUOTE.test(line)) || TABLE_ROW.test(line) || indent >= 4
+}
+
+/**
+ * Finds a link in view whose short form ends in a colon that points into the hidden long form:
+ * either nothing follows it on the skim line and no visible block is introduced beneath it (while
+ * the long form does not itself end in a colon), or text follows on the same line while the long
+ * form finishes its own clause or spans lines, splicing a colon onto an unrelated next sentence.
+ */
+function danglingColon({ skim, links }: Read): string | undefined {
+  for (let i = 0; i < skim.length; i++) {
+    const line = skim[i] ?? ''
+    const plainLine = unmarked(line)
+    const list = LIST_ITEM.exec(plainLine)
+    const parentIndent = list === null ? null : (list[1] ?? '').length
+    const inQuote = QUOTE.test(plainLine)
+    for (const match of line.matchAll(/⟪(\d+)⟫[\s\S]*?⟪\/\1⟫/g)) {
+      const link = links[Number(match[1])]
+      if (link === undefined || !endsWithColon(link.short)) continue
+      const longText = draw(link.long ?? [], 'all')
+      const afterOnLine = unmarked(line.slice((match.index ?? 0) + match[0].length)).replace(/[*_]+/g, '').trim()
+      if (afterOnLine !== '') {
+        if (finishesClause(longText)) {
+          return `the short form ${quoted(link.short)} ends in a colon whose content is hidden inside the stretch`
+        }
+        continue
+      }
+      if (endsWithColon(longText)) continue
+      const nextLine = skim.slice(i + 1).map(unmarked).find(row => row.trim() !== '')
+      if (!isIntroducedBlock(nextLine, parentIndent, inQuote)) {
+        return `the short form ${quoted(link.short)} ends in a colon with nothing visible after it`
+      }
+    }
+  }
+  return undefined
 }
 
 /** Whether a line names `item`: it holds one of the item's words, in any case. */

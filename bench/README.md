@@ -42,14 +42,17 @@ was opened. Across 150 stretched replies in 41 working sessions under 0.6.0 (lea
 product-test and release-film demo sessions), the skim was 49% of the full text. In the 102 replies
 followed by a reading note, the skim was 49%, and after clicks the reader read 53%.
 
-**Depth** (`depth.ts`). Whether Claude stops writing stretches deep in a long session. It counts
-the replies of 150 `full` words or more (with every stretch open, so raw `{{short|long}}` markup
-does not push shorter stretched replies over the bar) that hold a stretch, by the context tokens
-their request read, and only where that request carried the guide: Claude Code 2.1.300 to 2.1.334
-record each request's system prompt in the transcript. Beside the pooled depth buckets, it pairs
-each deep bucket against the same session's own under-100k rate (weighting each paired session
-equally) so cross-session baseline differences cancel out. It prints counts only, so its output can
-go into an issue as it is.
+**Depth** (`depth.ts`). How rule adherence and compression change as context grows. It counts
+replies of 150 `full` words or more (with every stretch open, so raw `{{short|long}}` markup
+does not push shorter stretched replies over the bar) by the context tokens their request read,
+only where that request carried a guide (Claude Code 2.1.300 to 2.1.341 record each request's
+system prompt in the transcript). Alongside the coarse stretch-presence buckets and paired
+within-session deltas, it prints a 6-bucket per-model curve (`<100k` to `500k+`) across each
+deterministic rule (`no-stretch`, non-closing `keeps-short-words`, hiding sections/lists,
+`no-dangling-colon`, `adds-words`) and `skim / full` word ratio, within-session `<200k` vs
+`>=200k` deltas, and consecutive-turn habit transitions (`after clean` vs `after broken`). Pass
+`--csv <file>` and `--html <file>` to export count-only data and a self-contained SVG chart page.
+It prints counts only, so its output can go into an issue or post as it is.
 
 **Live** (`live.ts`). Where Native measures the words of replies that hold a stretch, Live counts
 how often replies in real sessions go wrong, by the guide and the model that wrote them. For every
@@ -93,7 +96,7 @@ node bench/replay.ts --per-project 20 ~/.claude/projects/<project>... > bench/ou
 node bench/coverage.ts --per-project 5 > bench/out/coverage.jsonl
 node bench/native.ts ~/.claude/projects/<project>/<session>.jsonl > bench/out/native.jsonl
 node bench/report.ts   # or pass --replay, --coverage and --native explicitly ("none" to omit coverage or native)
-node bench/depth.ts ~/.claude/projects/*/*.jsonl
+bun bench/depth.ts [--since YYYY-MM-DD] [--guide shipped] [--csv bench/out/depth.csv] [--html bench/out/depth.html] ~/.claude/projects/*/*.jsonl
 bun bench/live.ts ~/.claude/projects/*/*.jsonl
 ```
 
@@ -213,7 +216,8 @@ bun bench/resend.ts report --out bench/out/<run>
 
 `cases` freezes which requests are sent again. With `--where closing` it takes the one behind each
 session's first reply whose closing block sits in a stretch; with `--where dropped`, the first whose
-closing stretch drops a word of its short form; with `--where stretch`, the first with any link in
+closing stretch drops a word of its short form; with `--where colon`, the first whose skim breaks
+`no-dangling-colon`; with `--where stretch`, the first with any link in
 view. `--per-session <n>` takes more, spread over the session. A case carries the name of the guide
 its session ran under, as `guides.ts` names it (`g0` for the plugin's own, which `live.ts` calls
 `shipped`); a session under a guide with no name is left out unless `--guide <name>=<file>` gives

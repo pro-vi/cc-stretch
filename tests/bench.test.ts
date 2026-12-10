@@ -183,7 +183,7 @@ describe('live counts', () => {
 
   test('every layout rule that needs no task is counted, and a short reply by the rule for short replies', async () => {
     expect(FAILURES.map(failure => failure.name)).toEqual([
-      'a long reply holds no stretch', 'keeps-short-words', 'short-form-inline', 'short-form-has-words', 'adds-words', 'not-in-heading-or-table',
+      'a long reply holds no stretch', 'keeps-short-words', 'short-form-inline', 'short-form-has-words', 'adds-words', 'not-in-heading-or-table', 'no-dangling-colon',
       'keeps-short-words, a closing block\'s stretch left out', 'a link hides several sections or a list', 'a reply under 40 words holds a stretch',
     ])
     expect(counted('s', `Done. ${KEPT}`).broken).toEqual(['no-stretch-in-short-reply'])
@@ -407,6 +407,27 @@ describe('layout rules', () => {
     ])
   })
 
+  test('no-dangling-colon: a colon-ending short form does not point into hidden text', async () => {
+    cases('no-dangling-colon', {}, [
+      '- {{Cause:|Cause: the matcher treated the whole query as one word.}}\n- {{Change:|Change: split the query on whitespace.}}',
+      '- **{{Agent rule:|Agent rule: check the base commit first.}}**\n- **{{`target.ts`:|`target.ts`: maps tab numbers to pane ids.}}**',
+      '{{Variants:|Variants, if you want more:\n\n- `git log --all`}}',
+      '{{What changed:|What changed: timeout dropped to 10 s.}}\n\n---\n\n**Next** · deploy\n\n---',
+      '{{The toolbar route:|The toolbar route: Ctrl+X Tab moves focus to the toolbar.}} Slash commands are a fallback.',
+      '- {{原因：|原因：匹配器把整个查询当成一个词。}}',
+    ], [
+      '{{Not yet release-ready:|Not yet release-ready, since staging has not run:}} two checks remain.',
+      '{{No, not in the run you pasted:|No, not in the run you pasted: 46 of 47 pass, but}} one test still fails.',
+      '{{What the API offers:|What the API offers, ranked by fit:}}\n\n- Toolbar: keyboard-only.',
+      '1. {{Tag the release and push:|Tag the release after the changelog commit and push:}}\n   ```sh\n   git tag v1.4.0\n   ```',
+      '1. {{Tag the release and push:|Tag the release after the changelog commit and push. `git tag` shows none yet.}}\n   ```sh\n   git tag v1.4.0\n   ```',
+      '{{One warning before you run it:|One warning before you run it on production:}}\n\nThe migration locks the table for four minutes.',
+      '- **Cause:** {{the matcher treated the whole query as one word.|the matcher treated the whole query as one word instead of splitting on spaces.}}',
+      'The YAML key is {{`foo:`|`foo:`, which sets the default.}}',
+      '{{结论：|结论（已核实）：}} 还需要补测。',
+    ])
+  })
+
   test('no-stretch-in-short-reply: a short answer has no stretch', async () => {
     cases('no-stretch-in-short-reply', { needsNoStretch: true }, ['{{Use git log.|Use git log --oneline -5.}}'], ['git log --oneline -5', 'CSV, JSON, Parquet'])
   })
@@ -456,7 +477,7 @@ describe('layout rules', () => {
   })
 
   test('a rule a task does not ask for is not checked', async () => {
-    expect(verdictsOf('git log', {}).map(v => v.rule)).toEqual(['keeps-short-words', 'short-form-inline', 'short-form-has-words', 'adds-words', 'not-in-heading-or-table'])
+    expect(verdictsOf('git log', {}).map(v => v.rule)).toEqual(['keeps-short-words', 'short-form-inline', 'short-form-has-words', 'adds-words', 'not-in-heading-or-table', 'no-dangling-colon'])
   })
 })
 

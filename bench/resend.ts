@@ -1,6 +1,6 @@
 // Sends a request recorded in a live session again with its guide swapped, and counts what the
 // replies do (bench/README.md, Sending a live request again).
-//   bun bench/resend.ts cases --out <dir> [--where stretch|closing|dropped] [--per-session 1]
+//   bun bench/resend.ts cases --out <dir> [--where stretch|closing|dropped|colon] [--per-session 1]
 //                             [--guide <name>=<file>]... <transcript>...
 //   bun bench/resend.ts verify --out <dir> [--no-tools] [--case <n>]...
 //   bun bench/resend.ts run --out <dir> --arm <guide>... [--guide <name>=<file>]... [--repeats 2]
@@ -39,7 +39,7 @@ import { messageOf } from './manifest.ts'
 import { isRefusal, marked, render } from './measure.ts'
 import { assistantTextsAtLines, canonical, recordingOf, requestBehind } from './requests.ts'
 import type { Body, Recording } from './requests.ts'
-import { hiddenIn } from './rules.ts'
+import { hiddenIn, verdictsOf } from './rules.ts'
 import { askClaude, createTempDir, MAX_CONSECUTIVE_FAILURES, removeTempDir, trackChild, withTempDir, writeFileAtomic } from './runner.ts'
 import { stringsOf } from './tasks.ts'
 import { GUIDE_HEADING, linesOf } from './transcripts.ts'
@@ -131,6 +131,7 @@ const WHERE: Record<string, (text: string) => boolean> = {
   stretch: text => marked(text).longs.length > 0,
   closing: text => isInStretch(closingOf(text)),
   dropped: text => closingOf(text) === 'dropped',
+  colon: text => verdictsOf(text, {}).some(v => v.rule === 'no-dangling-colon' && !v.holds),
 }
 
 /** The case for the reply at `line`; throws, saying why, where its request cannot be sent again. */

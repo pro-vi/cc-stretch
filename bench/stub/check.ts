@@ -471,20 +471,34 @@ depthSession('never-stretched', [
 ])
 const corruptTranscript = join(depthDir, 'corrupt.jsonl')
 writeFileSync(corruptTranscript, '{"not json\n{"also":1}\n')
-const depthOut = spawnSync('node', [DEPTH, join(depthDir, 'always-stretched.jsonl'), join(depthDir, 'never-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl'), corruptTranscript], { encoding: 'utf8' })
+const depthCsv = join(scratch, 'depth.csv')
+const depthHtml = join(scratch, 'depth.html')
+const depthOut = spawnSync(
+  'bun',
+  [DEPTH, '--csv', depthCsv, '--html', depthHtml, join(depthDir, 'always-stretched.jsonl'), join(depthDir, 'always-stretched.jsonl'), join(depthDir, 'never-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl'), corruptTranscript],
+  { encoding: 'utf8' },
+)
 const nativeNodeOut = spawnSync('node', [NATIVE, join(depthDir, 'always-stretched.jsonl'), join(demoDir, 'demo-in-window.jsonl'), corruptTranscript], { encoding: 'utf8' })
+const depthCsvText = existsSync(depthCsv) ? readFileSync(depthCsv, 'utf8') : ''
+const depthHtmlText = existsSync(depthHtml) ? readFileSync(depthHtml, 'utf8') : ''
 check(
-  'depth.ts and native.ts run under node, exclude demo sessions, survive corrupt transcripts, and pair deep buckets within each session',
+  'depth.ts (under bun) and native.ts (under node) exclude demo sessions, deduplicate paths, survive corrupt transcripts, pair deep buckets within sessions, and emit CSV/HTML curves',
   depthOut.status === 0 &&
     depthOut.stdout.includes('1 more could not be read') &&
     depthOut.stdout.includes('1 recorded test or demo sessions left out') &&
     depthOut.stdout.includes('200k to 400k: 1 sessions, under 100k 100% -> 200k to 400k 100% (mean within-session change 0 pts)') &&
     depthOut.stdout.includes('400k and over: 1 sessions, under 100k 0% -> 400k and over 0% (mean within-session change 0 pts)') &&
+    depthOut.stdout.includes('## claude-opus-5-5 (22 long guided replies, 11 stretched, in 2 sessions)') &&
+    depthOut.stdout.includes('Within-session paired depth (<200k vs >=200k') &&
+    depthOut.stdout.includes('Habit lock-in (consecutive turns') &&
+    depthCsvText.includes('claude-opus-5-5,<100k,2,11,10,no-dangling-colon,0,10,0.000000') &&
+    depthHtmlText.includes('<svg viewBox=') &&
+    depthHtmlText.includes('Stretchtext Rule Adherence vs Context Depth') &&
     nativeNodeOut.status === 0 &&
     nativeNodeOut.stderr.includes('1 transcript(s) could not be read') &&
     nativeNodeOut.stdout.trim().split('\n').length === 11 &&
     !nativeNodeOut.stdout.includes('demo-in-window'),
-  `${depthOut.stdout}\n${depthOut.stderr}\n${nativeNodeOut.stdout}\n${nativeNodeOut.stderr}`,
+  `${depthOut.stdout}\n${depthOut.stderr}\n${depthCsvText.slice(0, 400)}\n${nativeNodeOut.stdout}\n${nativeNodeOut.stderr}`,
 )
 
 // Requests sent again: transcripts written here as Claude Code 2.1.325 records its requests, each
@@ -574,6 +588,14 @@ const otherText = resend(['run', '--arm', 'g0', '--guide', `g0=${trialFile}`])
 check('the run command refuses a folder whose replies were sent under another text of the same arm', otherText.status === 1 && otherText.output.includes('sent under another guide text or Claude Code version') && readdirSync(join(resendOut, 'replies')).length === 9, otherText.output)
 const noArm = resend(['run', '--arm', 'no-such-guide'])
 const noWhere = bench(['cases', '--out', join(scratch, 'resend-where'), '--where', 'anything', ...sessions], {}, RESEND)
+const colonSession = recorded('session-colon', ['The build {{passes.|passes on a clean cache.}}', '- {{Cause:|Cause: the matcher skipped split words.}}'])
+const colonOut = join(scratch, 'resend-colon')
+const colonPick = bench(['cases', '--out', colonOut, '--where', 'colon', colonSession, ...sessions], {}, RESEND)
+check(
+  'cases --where colon picks only replies that break no-dangling-colon',
+  colonPick.status === 0 && colonPick.output.includes('session-colon.jsonl: 1 replies could be sent again, 1 taken') && colonPick.output.includes('froze 1 cases'),
+  colonPick.output,
+)
 const strayFlag = resend(['report', '--arm', 'g0'])
 const noCommand = bench(['--out', resendOut], {}, RESEND)
 check(

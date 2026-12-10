@@ -98,6 +98,10 @@ const RECIPES: Readonly<Record<string, readonly (readonly [anchor: string, line:
   'sections-open': [[AFTER_LONG, `${SECTIONS_FINDING} Begin its long form with that same sentence unchanged, then give the sections. Example:\n  {{The note traces duplicate work to separate caches.|The note traces duplicate work to separate caches.\n\n  **Finding.** Both workers compute the same result.\n\n  **Cause.** Each worker keeps its own cache.}}`]],
   /** sections-open, but the finding's words run through the sections in order, with words added before, between and after them, instead of opening the long form. */
   'sections-woven': [[AFTER_LONG, `${SECTIONS_FINDING} Its words then run through the sections in order, with the rest added before, between and after them. Example:\n  {{The note traces the duplicate work to separate caches.|**Finding.** The review note traces the duplicate work both workers do: each computes the same result.\n\n  **Cause.** It comes down to separate caches, one per worker.}}`]],
+  /** Explicitly bans bare label / colon-tag short forms ("Cause:", "What changed:") and keeps the label outside the stretch. */
+  'no-colon-label': [[AFTER_SERIES, '- Never make a bare label or colon tag ("Cause:", "Change:", "What changed:") a short form: keep the label as plain text outside the stretch and stretch the statement after it.']],
+  /** Same bare colon-tag rule as `no-colon-label`, paired with one concrete right-vs-wrong bullet example. */
+  'no-colon-example': [[AFTER_SERIES, '- Never make a bare label or colon tag ("Cause:", "Change:", "What changed:") a short form: keep the label outside the stretch and stretch the statement after it. Write "- Cause: {{the matcher took the whole query as one word.|the matcher took the whole query as one word instead of splitting on spaces.}}", never "- {{Cause:|Cause: the matcher took the whole query as one word.}}".']],
 }
 
 const additions = Object.fromEntries(
