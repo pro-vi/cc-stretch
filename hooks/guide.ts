@@ -32,3 +32,15 @@ export function takesTrialGuide(id: string): boolean {
   hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35)
   return ((hash ^ (hash >>> 16)) & 1) === 1
 }
+
+/** Input-token threshold above which a session on a reminder trial attaches its prompt.submit reminder. */
+export const REMINDER_THRESHOLD = 200_000
+
+/** Prefix used to identify reminder attachments in transcripts without colliding with reading notes (`Stretchtext:`). */
+export const REMINDER_PREFIX = 'Stretchtext reminder'
+
+/**
+ * Whether the session `id` is one of the half that carry a long-context reminder on trial, under
+ * the `trialReminder` setting. Salted apart from `takesTrialGuide` so both trials split orthogonally.
+ */
+export const takesTrialReminder = (id: string): boolean => takesTrialGuide(`reminder:${id}`)

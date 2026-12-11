@@ -51,6 +51,12 @@
       "title": "Guide on trial",
       "description": "For comparing two guides on your own sessions (https://github.com/pro-vi/cc-stretch/blob/main/bench/README.md#adopting-a-guide): the absolute path of a text file holding a guide. Half of your sessions, picked by their id, then carry that text in place of the plugin's guide. A session reads the file once, at its first request under the setting, and keeps that text to its end. A file that is missing or empty leaves every session on the plugin's guide. Empty for none.",
       "default": ""
+    },
+    "trialReminder": {
+      "type": "string",
+      "title": "Long-context reminder on trial",
+      "description": "For testing a prompt.submit stretchtext reminder in long sessions: the absolute path of a text file holding the reminder. Half of your sessions, picked independently of trialGuide by their id, attach that text as prompt.submit context whenever live context tokens reach 200,000 or more (stopping automatically when compaction drops tokens below 200,000). A missing or empty file sends no reminder. Empty for none.",
+      "default": ""
     }
   }
 }

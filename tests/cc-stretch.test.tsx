@@ -4,7 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import { durationOf, FAST_MS, grow, motionOf } from '../hooks/grow'
 import { contrastOn } from '../hooks/contrast'
-import { GUIDE, takesTrialGuide } from '../hooks/guide'
+import { GUIDE, REMINDER_THRESHOLD, takesTrialGuide, takesTrialReminder } from '../hooks/guide'
 import { DEFAULT_LOOK, lookOf, marksSetting } from '../hooks/look'
 import { asArriving, foldArrow, frameAsMarkdown, gutterOf, hrefAt, layout, leadInOf, link, linkAt, namesOf, sectionOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
 import { closeAfter, hideLongForms, newStreamState, paragraphsOf, parse, stretches } from '../hooks/parse'
@@ -2042,6 +2042,118 @@ describe('a guide on trial', () => {
     const reads = guideUnder(on, 'session-1', () => 'A guide on trial.')
     expect(await guide($)).toBe(GUIDE)
     expect(reads).toEqual([])
+  })
+})
+
+describe('a long-context reminder on trial', () => {
+  const FILE = '/tmp/candidate-reminder.txt'
+  const REMINDER = 'Stretchtext reminder (long context): keep short words verbatim.'
+  const reminderUnder = (on: On, id: string, tokens: () => number | Error, file: () => string, messages: () => SessionMessage[] = () => []) => {
+    const state = { reads: [] as string[], context: undefined as readonly string[] | undefined }
+    on('session.messages', () => ({ value: messages() }))
+    on('session.id', () => {
+      state.reads.push('id')
+      return { value: id }
+    })
+    on('session.usage', () => {
+      const value = tokens()
+      if (value instanceof Error) throw value
+      return { value: { startedAt: 0, context: { tokens: value, window: 1_000_000 }, rateLimits: [] } }
+    })
+    on('fs.read', (_, e) => {
+      state.reads.push(e.path)
+      return { value: file() }
+    })
+    on('prompt.submit', (_, e) => {
+      state.context = e.context
+      return { text: e.text, context: e.context }
+    })
+    return state
+  }
+  const submit = ($: Engine) => $.prompt.submit({ text: 'continue', wait: false, origin: { kind: 'composer' } })
+
+  test('splits about half of all session ids independently of trialGuide', async () => {
+    const cells = { tt: 0, tf: 0, ft: 0, ff: 0 }
+    for (let i = 0; i < 4000; i++) {
+      const id = `session-${i}`
+      const g = takesTrialGuide(id)
+      const r = takesTrialReminder(id)
+      cells[`${g ? 't' : 'f'}${r ? 't' : 'f'}`] += 1
+    }
+    expect([cells.tt > 880, cells.tf > 880, cells.ft > 880, cells.ff > 880]).toEqual([true, true, true, true])
+    expect([takesTrialReminder('session-0'), takesTrialReminder('session-1')]).toEqual([true, false])
+  })
+
+  test('attaches the reminder only at or above 200k tokens, keeps its first text, and stops after compaction drops below 200k', { options: { trialReminder: ` ${FILE} ` } }, async ($, on) => {
+    let tokens = REMINDER_THRESHOLD - 1
+    let text = `${REMINDER}\n`
+    const state = reminderUnder(on, 'session-0', () => tokens, () => text)
+
+    await submit($)
+    expect(state.context).toBeUndefined()
+    expect(state.reads).toEqual([])
+
+    tokens = REMINDER_THRESHOLD
+    await submit($)
+    expect(state.context).toEqual([REMINDER])
+    expect(state.reads).toEqual(['id', FILE])
+
+    // Editing the file mid-session does not change the settled text; dropping below 200k turns it off.
+    text = 'Edited reminder.'
+    tokens = 126_000
+    await submit($)
+    expect(state.context).toBeUndefined()
+
+    tokens = 260_000
+    await submit($)
+    expect(state.context).toEqual([REMINDER])
+    expect(state.reads).toEqual(['id', FILE])
+  })
+
+  test('appends the reminder beside the reading note when the previous reply held stretches', { options: { trialReminder: FILE } }, async ($, on) => {
+    const state = reminderUnder(
+      on,
+      'session-0',
+      () => 250_000,
+      () => REMINDER,
+      () => [{ role: 'assistant', text: 'The cache {{is stale|is stale on CI}}.', toolUses: [] }],
+    )
+    await submit($)
+    expect(state.context?.length).toBe(2)
+    expect(state.context?.[0]?.startsWith('Stretchtext:')).toBe(true)
+    expect(state.context?.[1]).toBe(REMINDER)
+  })
+
+  test('a session its id does not pick never reads the file and gets no reminder at 200k+', { options: { trialReminder: FILE } }, async ($, on) => {
+    const state = reminderUnder(on, 'session-1', () => 300_000, () => REMINDER)
+    await submit($)
+    await submit($)
+    expect(state.context).toBeUndefined()
+    expect(state.reads).toEqual(['id'])
+  })
+
+  test('stays silent when stretchtext is off, the file fails to read, or session.usage throws', { options: { trialReminder: FILE, startOn: false } }, async ($, on) => {
+    const state = reminderUnder(on, 'session-0', () => 300_000, () => REMINDER)
+    await submit($)
+    expect(state.context).toBeUndefined()
+    expect(state.reads).toEqual([])
+  })
+
+  test('leaves prompt.submit intact when session.usage or fs.read fails', { options: { trialReminder: FILE } }, async ($, on) => {
+    let failUsage = true
+    const state = reminderUnder(
+      on,
+      'session-0',
+      () => (failUsage ? new Error('unsupported') : 300_000),
+      () => {
+        throw new Error('ENOENT')
+      },
+    )
+    await submit($)
+    expect(state.context).toBeUndefined()
+    failUsage = false
+    await submit($)
+    expect(state.context).toBeUndefined()
   })
 })
 

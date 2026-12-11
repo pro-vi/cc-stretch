@@ -318,6 +318,20 @@ underpowered rather than broken). Rare rates below `--min-sessions` fail if thei
 difference exceeds `+<margin>` points and are otherwise named as unchecked on the verdict line.
 Otherwise the plugin's guide stays. Either way, clear the setting.
 
+## Long-context reminder trial
+
+`trialReminder` (in `/plugin` Configure options) takes the absolute path of a reminder text file
+and splits sessions 50/50 by `takesTrialReminder(sessionId)` — salted independently of
+`trialGuide`, so both trials run as an orthogonal 2×2 without colliding. In picked sessions,
+`prompt.submit` appends that reminder as hook context whenever live `$.session.usage().context.tokens`
+reaches `200,000` or more, and stops automatically whenever compaction drops context back below
+`200,000`. Count progress without peeking, then read the `>=200k` comparison:
+
+```
+bun bench/reminder.ts --since <YYYY-MM-DD[THH:MM:SSZ]> --sessions ~/.claude*/projects/*/*.jsonl(N)
+bun bench/reminder.ts --since <YYYY-MM-DD[THH:MM:SSZ]> ~/.claude*/projects/*/*.jsonl(N)
+```
+
 Read the count once, at the number of sessions fixed in step 2: an interval read again and again
 until it clears zero will clear it by chance. The interval is taken over sessions, because a
 session's replies follow one another's wording, so it narrows with more sessions, not with more

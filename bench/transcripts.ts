@@ -6,7 +6,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { GUIDE } from '../hooks/guide.ts'
+import { GUIDE, REMINDER_PREFIX } from '../hooks/guide.ts'
 import { openedShortsOf } from './opened.ts'
 
 /** The guide's heading, which a system prompt holds when cc-stretch added the guide to it. */
@@ -35,6 +35,8 @@ export type Turn = {
    * with no words of their own (bench/opened.ts); undefined when there was none.
    */
   opened?: Set<string>
+  /** Whether this turn's prompt carried a long-context stretchtext reminder in `hook_additional_context`. */
+  reminded?: boolean
 }
 
 type Block = { type?: string; text?: string }
@@ -123,13 +125,14 @@ export function sessionOf(path: string): Session {
   const systems = new Map<string, string>()
   const guidedShapes = new Map<string, boolean>()
   const requests = new Map<string, { shapeHash: string; model?: string }>()
-  let current: { prompt: string; texts: string[]; request?: string; context?: number; at?: string } | null = null
+  let current: { prompt: string; texts: string[]; request?: string; context?: number; at?: string; reminded?: boolean } | null = null
   const close = () => {
     if (current && current.texts.length > 0) {
       const request = requests.get(current.request ?? '')
       const guided = request === undefined ? undefined : guidedShapes.get(request.shapeHash)
       turns.push({
         session, index: turns.length, prompt: current.prompt, reply: current.texts.join('\n\n').trim(), at: current.at, guided, context: current.context,
+        ...(current.reminded === true && { reminded: true }),
         ...(request !== undefined && guided !== undefined && { shapeHash: request.shapeHash, model: request.model }),
       })
     }
@@ -160,11 +163,14 @@ export function sessionOf(path: string): Session {
       current = { prompt: textOf(row.message?.content).trim(), texts: [] }
       continue
     }
-    const note = row.type === 'attachment' && row.attachment?.type === 'hook_additional_context' ? JSON.stringify(row.attachment.content) : ''
-    const last = turns.at(-1)
-    if (note.includes('Stretchtext:') && last !== undefined) {
-      const text = JSON.parse(`"${/Stretchtext:[^"\\]*(?:\\.[^"\\]*)*/.exec(note)?.[0] ?? ''}"`) as string
-      last.opened = openedShortsOf(last.reply, text)
+    if (row.type === 'attachment' && row.attachment?.type === 'hook_additional_context') {
+      const note = JSON.stringify(row.attachment.content)
+      const last = turns.at(-1)
+      if (note.includes('Stretchtext:') && last !== undefined) {
+        const text = JSON.parse(`"${/Stretchtext:[^"\\]*(?:\\.[^"\\]*)*/.exec(note)?.[0] ?? ''}"`) as string
+        last.opened = openedShortsOf(last.reply, text)
+      }
+      if (current !== null && note.includes(REMINDER_PREFIX)) current.reminded = true
       continue
     }
     if (!current || row.type !== 'assistant') continue

@@ -2,7 +2,7 @@ import { atom, memberOf, read, update } from 'claude-code'
 import type { ClassicEventOf, ClassicResultOf, EngineInterface, Register, RenderInput, RenderNode, SessionMessage } from 'claude-code'
 
 import { durationOf, grow, motionOf } from './grow'
-import { GUIDE, takesTrialGuide } from './guide'
+import { GUIDE, REMINDER_THRESHOLD, takesTrialGuide, takesTrialReminder } from './guide'
 import { codeSpan, drawnAs, hideLongForms, isLinkable, isOpenable, newStreamState, paragraphsOf, parentOf, parse, stretches } from './parse'
 import type { Segment, StreamState, Stretch } from './parse'
 import { frameAsMarkdown, isWebLink, namesOf, openedOf, sectionOf, targetsIn, withCloser, withoutStretch } from './layout'
@@ -32,6 +32,8 @@ const toolbarHolder = atom({ plugin: 'cc-stretch', key: 'busy' } as const, null)
 const streamCheckpoints = atom({ plugin: 'cc-stretch', key: 'streams' } as const, {})
 /** Plugin state, so that a session's system prompt stays one text when the plugin reloads or the file on trial changes. */
 const sessionGuide = atom({ plugin: 'cc-stretch', key: 'guide' } as const, null)
+/** Plugin state, so that a session's long-context reminder stays one text once settled on its first deep turn. */
+const sessionReminder = atom({ plugin: 'cc-stretch', key: 'reminder' } as const, null)
 
 // The highlight colours the toolbar offers: deep colours, whose text turns light. A light highlight would draw
 // dark text on a light ground, as a selection does. No text colour is offered: links, code and the
@@ -387,6 +389,26 @@ async function guideOf($: EngineInterface, file: string): Promise<string> {
   return guide
 }
 
+/**
+ * The long-context prompt.submit reminder for this session: '' unless `file` is set and the
+ * session's id falls in the reminder trial arm. Settled once per session on its first deep turn so
+ * later edits to `file` do not change the arm mid-session.
+ */
+async function reminderOf($: EngineInterface, file: string): Promise<string> {
+  if (file === '') return ''
+  const settled = await read($, sessionReminder)
+  if (settled !== null) return settled
+  let reminder = ''
+  try {
+    if (takesTrialReminder(await $.session.id())) reminder = (await $.fs.read(file)).trim()
+  } catch {
+    // Missing or unreadable file sends no reminder.
+  }
+  await update($, sessionReminder, () => reminder)
+
+  return reminder
+}
+
 /** The active output style's name from Claude Code's settings, or '' when absent or unreadable. */
 async function outputStyleOf($: EngineInterface): Promise<string> {
   return String((await $.config.list().catch(() => [])).find(row => row.key === 'outputStyle')?.value ?? '')
@@ -417,6 +439,7 @@ function switchAnswer(enabled: boolean, activeStyle: string, sendsGuide: boolean
 export const register: Register = (on, options) => {
   const baseLook = lookOf(options)
   const trialGuide = textOf(options.trialGuide)
+  const trialReminder = textOf(options.trialReminder)
   const forcedPalette = forcedPaletteOf(options.palette)
   const startsOn = options.startOn !== false
   const motion = motionOf(options.motion)
@@ -589,17 +612,27 @@ export const register: Register = (on, options) => {
       if (activeStyle !== OUTPUT_STYLE) $.ui.log(GUIDE_SKIPPED_NOTE)
     }
     replyAtPrompt = reply
-    if (opened.length === 0 && unopened.length === 0) return next(e)
+    const extra: string[] = []
+    if (opened.length > 0 || unopened.length > 0) {
+      const quote = (list: OpenedStretch[]) => list.map(stretch => `"${stretch.name}"`).join(', ')
+      // A prompt cannot tell whether the reply was drawn where clicks land, so with no clicks the
+      // note names both cases.
+      extra.push(
+        opened.length > 0
+          ? `Stretchtext: since your last reply the reader opened ${quote(opened)}.${unopened.length > 0 ? ` They did not open ${quote(unopened)}.` : ''}`
+          : 'Stretchtext: no click on a stretch of your last reply was recorded. The reader may have read only the short forms; where clicks do not reach the plugin (the classic renderer, apps other than the terminal and the Claude desktop app), every stretch was drawn open.',
+      )
+    }
+    if (trialReminder !== '') {
+      const tokens = (await $.session.usage().catch(() => undefined))?.context?.tokens ?? 0
+      if (tokens >= REMINDER_THRESHOLD) {
+        const reminder = await reminderOf($, trialReminder)
+        if (reminder !== '') extra.push(reminder)
+      }
+    }
+    if (extra.length === 0) return next(e)
 
-    const quote = (list: OpenedStretch[]) => list.map(stretch => `"${stretch.name}"`).join(', ')
-    // A prompt cannot tell whether the reply was drawn where clicks land, so with no clicks the
-    // note names both cases.
-    const note =
-      opened.length > 0
-        ? `Stretchtext: since your last reply the reader opened ${quote(opened)}.${unopened.length > 0 ? ` They did not open ${quote(unopened)}.` : ''}`
-        : 'Stretchtext: no click on a stretch of your last reply was recorded. The reader may have read only the short forms; where clicks do not reach the plugin (the classic renderer, apps other than the terminal and the Claude desktop app), every stretch was drawn open.'
-
-    return next({ ...e, context: [...(e.context ?? []), note] })
+    return next({ ...e, context: [...(e.context ?? []), ...extra] })
   }).catch(($, e, next) => next(e))
 
   // The reply that says why stretches are open on the main screen: the first drawn there since the

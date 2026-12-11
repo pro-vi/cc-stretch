@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { GUIDE } from '../../hooks/guide.ts'
 import { readManifest } from '../manifest.ts'
 import { canonical } from '../requests.ts'
+import { sessionOf } from '../transcripts.ts'
 
 const STUB = new URL('.', import.meta.url).pathname
 const AB = new URL('../ab.ts', import.meta.url).pathname
@@ -20,6 +21,7 @@ const REPLAY = new URL('../replay.ts', import.meta.url).pathname
 const COVERAGE = new URL('../coverage.ts', import.meta.url).pathname
 const NATIVE = new URL('../native.ts', import.meta.url).pathname
 const REPORT = new URL('../report.ts', import.meta.url).pathname
+const REMINDER = new URL('../reminder.ts', import.meta.url).pathname
 const scratch = mkdtempSync(join(tmpdir(), 'cc-stretch-bench-check-'))
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -1124,6 +1126,59 @@ check(
     readFileSync(outMdPath, 'utf8').includes('skim 50 of 100 full words (50%)') &&
     readFileSync(outMdPath, 'utf8').includes('with opened stretches 30 of 50 full words (60%)'),
   `partial=${partialOverrideReport.stderr}\nmissing=${missingCovReport.stderr}\nmismatch=${mismatchedCovReport.stderr}\nvalid=${validReport.stderr}\ncsv=${csvLines.join('\n')}`,
+)
+
+// reminder.ts: reads both reading notes and reminder attachments from one hook_additional_context array,
+// prints no-peek counts under --sessions, and computes hook-off vs hook-on rates + 2x2 slices on full read.
+const remDir = join(scratch, 'reminder-trial')
+mkdirSync(remDir, { recursive: true })
+const longFiller = 'word '.repeat(155).trim()
+const cleanStretched = `Answer: {{The build fails.|The build fails on a stale cache.}} ${longFiller}`
+const brokenWordDrop = `Answer: {{The build fails.|CI broke because the cache key missed lockfile hashes.}} ${longFiller}`
+const writeRemSession = (id: string, guideText: string, reminded: boolean, reply: string, at: string) => {
+  const rows: unknown[] = [
+    { type: 'api-request-shape', shapeHash: `sh-${id}`, shape: { system: [{ type: 'text', text: guideText }] } },
+    { type: 'user', origin: { kind: 'human' }, timestamp: at, message: { role: 'user', content: 'turn 1' } },
+    { type: 'api-request', id: `req1-${id}`, shapeHash: `sh-${id}`, params: { model: 'claude-opus-5-5' } },
+    { type: 'assistant', requestRef: `req1-${id}`, timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: cleanStretched }], usage: { input_tokens: 1000, cache_read_input_tokens: 90_000 } } },
+    { type: 'user', origin: { kind: 'human' }, timestamp: at, message: { role: 'user', content: 'turn 2' } },
+    {
+      type: 'attachment',
+      attachment: {
+        type: 'hook_additional_context',
+        content: [
+          'Stretchtext: since your last reply the reader opened "The build fails.".',
+          ...(reminded ? ['Stretchtext reminder (long context): keep short words verbatim.'] : []),
+        ],
+      },
+    },
+    { type: 'api-request', id: `req2-${id}`, shapeHash: `sh-${id}`, params: { model: 'claude-opus-5-5' } },
+    { type: 'assistant', requestRef: `req2-${id}`, timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: reply }], usage: { input_tokens: 1000, cache_read_input_tokens: 249_000 } } },
+  ]
+  const file = join(remDir, `${id}.jsonl`)
+  writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+  return file
+}
+// session-0 => takesTrialReminder true, takesTrialGuide false (shipped + on)
+// session-1 => takesTrialReminder false, takesTrialGuide true (snc + off)
+const remFiles = [
+  writeRemSession('session-0', GUIDE, true, cleanStretched, '2026-12-11T11:00:00Z'),
+  writeRemSession('session-1', GUIDE, false, brokenWordDrop, '2026-12-11T11:05:00Z'),
+]
+const remNoPeek = bench(['--since', '2026-12-11T10:30:00Z', '--sessions', ...remFiles], {}, REMINDER)
+const remRead = bench(['--since', '2026-12-11T10:30:00Z', ...remFiles], {}, REMINDER)
+const remSession0 = sessionOf(remFiles[0]!)
+check(
+  'transcripts.ts captures both opened stretches and reminded from one hook_additional_context row, and reminder.ts runs no-peek and full reads',
+  remSession0.turns[0]?.opened?.has('The build fails.') === true &&
+    remSession0.turns[1]?.reminded === true &&
+    remNoPeek.status === 0 &&
+    remNoPeek.output.includes('| turns carrying reminder attachment | 0 / 1 | 1 / 1 |') &&
+    !remNoPeek.output.includes('Word Drop') &&
+    remRead.status === 0 &&
+    remRead.output.includes('| Word Drop (non-closing) | 1/1 (100.0%, 1s) | 0/1 (0.0%, 1s) |') &&
+    remRead.output.includes('| Manipulation check (reminded) | 0/1 (0.0%) | 1/1 (100.0%) |'),
+  `turns=${JSON.stringify(remSession0.turns.map(t => ({ opened: t.opened ? [...t.opened] : undefined, reminded: t.reminded })))}\nnoPeek=${remNoPeek.output}\nread=${remRead.output}`,
 )
 
 console.log(failed === 0 ? `all cases hold (scratch: ${scratch})` : `${failed} cases failed (scratch: ${scratch})`)
