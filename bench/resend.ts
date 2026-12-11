@@ -1,10 +1,10 @@
 // Sends a request recorded in a live session again with its guide swapped, and counts what the
 // replies do (bench/README.md, Sending a live request again).
-//   bun bench/resend.ts cases --out <dir> [--where stretch|closing|dropped|colon] [--per-session 1]
+//   bun bench/resend.ts cases --out <dir> [--where stretch|closing|dropped|colon|keeps] [--per-session 1]
 //                             [--guide <name>=<file>]... <transcript>...
 //   bun bench/resend.ts verify --out <dir> [--no-tools] [--case <n>]...
-//   bun bench/resend.ts run --out <dir> --arm <guide>... [--guide <name>=<file>]... [--repeats 2]
-//                           [--concurrency 2] [--no-tools] [--case <n>]...
+//   bun bench/resend.ts run --out <dir> --arm <guide>... [--guide <name>=<file>]... [--note <arm>=<guide>@<prompt|last>:<file>]...
+//                           [--repeats 2] [--concurrency 2] [--no-tools] [--case <n>]...
 //   bun bench/resend.ts grade --out <dir> [--judge sonnet] [--concurrency 4] [--case <n>]...
 //   bun bench/resend.ts report --out <dir>
 // cases freezes <dir>/cases.json. A case is one assistant row's text that --where picks, whose
@@ -55,6 +55,7 @@ const fail = (message: string): never => {
 }
 const OPTIONS = {
   out: { type: 'string' }, where: { type: 'string' }, 'per-session': { type: 'string' }, guide: { type: 'string', multiple: true },
+  note: { type: 'string', multiple: true },
   case: { type: 'string', multiple: true }, arm: { type: 'string', multiple: true }, repeats: { type: 'string' }, concurrency: { type: 'string' },
   'no-tools': { type: 'boolean' }, judge: { type: 'string' },
 } as const
@@ -62,7 +63,7 @@ const OPTIONS = {
 const FLAGS: Record<string, readonly string[]> = {
   cases: ['out', 'where', 'per-session', 'guide'],
   verify: ['out', 'case', 'no-tools'],
-  run: ['out', 'arm', 'guide', 'repeats', 'concurrency', 'case', 'no-tools'],
+  run: ['out', 'arm', 'guide', 'note', 'repeats', 'concurrency', 'case', 'no-tools'],
   grade: ['out', 'judge', 'concurrency', 'case'],
   report: ['out'],
 }
@@ -127,11 +128,48 @@ const ownGuide = (c: Case): string => {
   return text
 }
 
+type NoteSpec = { where: 'prompt' | 'last'; text: string }
+type ArmSpec = { guide: string; note?: NoteSpec }
+
+/** Hash that pins an arm's inputs (guide text plus any injected reminder placement and text). */
+const armHashOf = ({ guide, note }: ArmSpec): string =>
+  note === undefined ? sha256(guide) : sha256(`${guide}\n--note:${note.where}\n${note.text}`)
+
+/** Resolves all named arms: plain guides plus `--note <arm>=<guide>@<prompt|last>:<file>` specs. */
+function armSpecs(named: ReadonlyMap<string, string>): Map<string, ArmSpec> {
+  const specs = new Map<string, ArmSpec>([...named].map(([name, guide]) => [name, { guide }]))
+  for (const given of values.note ?? []) {
+    const eq = given.indexOf('=')
+    if (eq < 1) fail(`--note wants <arm>=<guide>@<prompt|last>:<file>, not ${given}`)
+    const armName = given.slice(0, eq)
+    const rest = given.slice(eq + 1)
+    const at = rest.indexOf('@')
+    const colon = at === -1 ? -1 : rest.indexOf(':', at + 1)
+    if (at < 1 || colon === -1) fail(`--note wants <arm>=<guide>@<prompt|last>:<file>, not ${given}`)
+    const guideName = rest.slice(0, at)
+    const rawWhere = rest.slice(at + 1, colon)
+    const where: NoteSpec['where'] = rawWhere === 'prompt' || rawWhere === 'last' ? rawWhere : fail(`--note placement must be prompt or last, not ${rawWhere}`)
+    const file = rest.slice(colon + 1)
+    const guide = named.get(guideName) ?? fail(`--note ${armName}: unknown guide ${guideName}`)
+    const text = (() => {
+      try {
+        return readFileSync(file, 'utf8').trim()
+      } catch {
+        return fail(`--note ${armName}: cannot read ${file}`)
+      }
+    })()
+    if (text === '') fail(`--note ${armName}: ${file} is empty`)
+    specs.set(armName, { guide, note: { where, text } })
+  }
+  return specs
+}
+
 const WHERE: Record<string, (text: string) => boolean> = {
   stretch: text => marked(text).longs.length > 0,
   closing: text => isInStretch(closingOf(text)),
   dropped: text => closingOf(text) === 'dropped',
   colon: text => verdictsOf(text, {}).some(v => v.rule === 'no-dangling-colon' && !v.holds),
+  keeps: text => counted('case', text).dropsWordsOutsideBlock,
 }
 
 /** The case for the reply at `line`; throws, saying why, where its request cannot be sent again. */
@@ -194,12 +232,28 @@ function rebuilt(some: Case[]): Map<string, Body> {
   return bodies
 }
 
-/** A copy of `body` with the guide `own` of its session replaced by `guide`, and `tool_choice: none` when `noTools`. */
-function armed(body: Body | undefined, own: string, guide: string, noTools = false): Body {
+/** A copy of `body` with the guide `own` replaced by `guide`, optional hook reminder `note`, and `tool_choice: none` when `noTools`. */
+function armed(body: Body | undefined, own: string, guide: string, noTools = false, note?: NoteSpec): Body {
   const copy = structuredClone(body ?? fail('a request was not rebuilt'))
   const holder = copy.system.find(block => (block.text ?? '').includes(own)) ?? fail('a request no longer holds its guide')
   // As a function, so that a `$` in a guide's text is not read as a replacement pattern.
-  holder.text = (holder.text ?? '').replace(own, () => guide)
+  if (own !== guide) holder.text = (holder.text ?? '').replace(own, () => guide)
+  if (note !== undefined) {
+    const reminder = { type: 'text', text: `<system-reminder>\nprompt.submit hook additional context: ${note.text}\n</system-reminder>\n` }
+    let targetIndex = -1
+    for (let i = copy.messages.length - 1; i >= 0; i -= 1) {
+      const m = copy.messages[i]
+      if (m?.role !== 'user') continue
+      if (note.where === 'last' || !m.content.some(block => block.type === 'tool_result')) {
+        targetIndex = i
+        break
+      }
+    }
+    if (targetIndex === -1) fail(`--note ${note.where}: request holds no matching user message`)
+    const target = copy.messages[targetIndex]!
+    if (note.where === 'prompt') target.content.unshift(reminder)
+    else target.content.push(reminder)
+  }
   if (noTools) Reflect.set(copy as object, 'tool_choice', { type: 'none' })
   return copy
 }
@@ -372,7 +426,7 @@ function readSavedReply(file: string): Reply {
  * (failed and empty rows included): a single Claude Code version, a single `--no-tools` mode, and a
  * single guide text hash per arm across all cases.
  */
-function readValidatedReplies(expected?: { claude: string; noTools: boolean; named: ReadonlyMap<string, string> }): Reply[] {
+function readValidatedReplies(expected?: { claude: string; noTools: boolean; armHashes: ReadonlyMap<string, string> }): Reply[] {
   if (!existsSync(replies)) return []
   const files = readdirSync(replies).filter(name => name.endsWith('.json')).sort()
   const found: Reply[] = []
@@ -398,7 +452,7 @@ function readValidatedReplies(expected?: { claude: string; noTools: boolean; nam
     if (priorGuide !== undefined && kept.guide !== priorGuide) {
       fail(`${file} was sent under another guide text for arm ${kept.arm}; use a new --out`)
     }
-    if (expected?.named.has(kept.arm) === true && kept.guide !== sha256(expected.named.get(kept.arm) ?? '')) {
+    if (expected?.armHashes.has(kept.arm) === true && kept.guide !== expected.armHashes.get(kept.arm)) {
       fail(`${file} was sent under another guide text or Claude Code version (or --no-tools mode); use a new --out`)
     }
     armGuides.set(kept.arm, kept.guide)
@@ -411,10 +465,10 @@ async function run() {
   const chosen = selected(readCases())
   const noTools = values['no-tools'] === true
   const arms = values.arm ?? []
-  const named = guides()
-  if (arms.length === 0) fail(`--arm <guide> is required: ${[...named.keys()].join(', ')}`)
-  const unknown = arms.find(arm => !named.has(arm))
-  if (unknown !== undefined) fail(`--arm ${unknown} names no guide; give its text with --guide ${unknown}=<file>`)
+  const specs = armSpecs(guides())
+  if (arms.length === 0) fail(`--arm <guide> is required: ${[...specs.keys()].join(', ')}`)
+  const unknown = arms.find(arm => !specs.has(arm))
+  if (unknown !== undefined) fail(`--arm ${unknown} names no guide; give its text with --guide ${unknown}=<file> or --note ${unknown}=<guide>@<prompt|last>:<file>`)
   const claude = claudeVersion()
   const verified = readVerified()
   const unverified = chosen.find(({ c }) => verified.claude !== claude || !verified.pairs.includes(sendModeOf(c, noTools)))
@@ -427,7 +481,8 @@ async function run() {
     fail(messageOf(error))
   }
   mkdirSync(replies, { recursive: true })
-  const existingBySlot = new Map(readValidatedReplies({ claude, noTools, named }).map(r => [replySlotKey(r.case, r.arm, r.repeat), r]))
+  const armHashes = new Map([...specs].map(([name, spec]) => [name, armHashOf(spec)]))
+  const existingBySlot = new Map(readValidatedReplies({ claude, noTools, armHashes }).map(r => [replySlotKey(r.case, r.arm, r.repeat), r]))
   // A case under one arm, with its repeats one after another, is one unit of work for one worker.
   let retriedRefusals = 0
   const units = chosen.flatMap(({ c, index }) => arms.map(arm => ({
@@ -450,13 +505,13 @@ async function run() {
   const queue = units.values()
   await Promise.all(Array.from({ length: concurrency }, async () => {
     for (const { c, index, arm, todo } of queue) {
-      const guide = named.get(arm) ?? ''
-      const body = armed(bodies.get(c.digest), ownGuide(c), guide, noTools)
+      const spec = specs.get(arm)!
+      const body = armed(bodies.get(c.digest), ownGuide(c), spec.guide, noTools, spec.note)
       for (const repeat of todo) {
         const sent = await send(body, c.effort)
         writeFileAtomic(
           replyFile(index, arm, repeat),
-          `${JSON.stringify({ case: index, arm, repeat, guide: sha256(guide), claude, ...(noTools && { noTools: true }), ...sent } satisfies Reply, null, 2)}\n`,
+          `${JSON.stringify({ case: index, arm, repeat, guide: armHashOf(spec), claude, ...(noTools && { noTools: true }), ...sent } satisfies Reply, null, 2)}\n`,
         )
         console.log(
           `case ${index}, ${arm}, repeat ${repeat}: ${{ tool: 'asked for a tool', text: 'replied', empty: 'replied with no text', failed: `failed: ${sent.error ?? `exit ${sent.exitCode}`}` }[outcomeOf(sent)]}`,

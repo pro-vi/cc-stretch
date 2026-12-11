@@ -14,7 +14,7 @@
 // Its reply's closing stretch begins with its gist only under a guide that asks for that.
 //   STUB_TOOL_MATCH=<regex>  a request whose system prompt matches <regex> is answered with a tool call
 //   STUB_ALTER=1             the request goes on with a field added, as from a Claude Code that changed it
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 const args = process.argv.slice(2)
 if (args.includes('--version')) {
@@ -40,6 +40,7 @@ if (args.includes('--settings') && outputFormat === 'json') {
 }
 if (args.includes('--settings') && outputFormat === 'stream-json') {
   const { betas = [], ...body } = JSON.parse(JSON.parse(readFileSync(args[args.indexOf('--settings') + 1], 'utf8')).env.CLAUDE_CODE_EXTRA_BODY)
+  if (process.env.STUB_DUMP_MESSAGES !== undefined) writeFileSync(process.env.STUB_DUMP_MESSAGES, JSON.stringify(body.messages))
   const system = (body.system ?? []).map(block => block.text ?? '').join('\n')
   const noTools = body.tool_choice?.type === 'none'
   const events = [{ type: 'system', model }]

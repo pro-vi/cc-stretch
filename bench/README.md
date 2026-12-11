@@ -217,11 +217,15 @@ bun bench/resend.ts report --out bench/out/<run>
 `cases` freezes which requests are sent again. With `--where closing` it takes the one behind each
 session's first reply whose closing block sits in a stretch; with `--where dropped`, the first whose
 closing stretch drops a word of its short form; with `--where colon`, the first whose skim breaks
-`no-dangling-colon`; with `--where stretch`, the first with any link in
+`no-dangling-colon`; with `--where keeps`, the first whose non-closing stretch breaks
+`keeps-short-words`; with `--where stretch`, the first with any link in
 view. `--per-session <n>` takes more, spread over the session. A case carries the name of the guide
 its session ran under, as `guides.ts` names it (`g0` for the plugin's own, which `live.ts` calls
 `shipped`); a session under a guide with no name is left out unless `--guide <name>=<file>` gives
-its text.
+its text. In `run`, `--note <arm>=<guide>@<prompt|last>:<file>` tests a hook reminder without
+altering `<guide>` in the system prompt, injecting the file's text as a `<system-reminder>`
+`prompt.submit hook additional context` block at the turn's user prompt (`prompt`) or after the final
+tool result on the last user message (`last`).
 
 `verify` sends one request for each model, effort, and `--no-tools` mode unchanged to a receiver on
 your own machine, with made-up credentials, and compares what arrives with what was meant, field

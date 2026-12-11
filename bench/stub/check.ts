@@ -596,6 +596,62 @@ check(
   colonPick.status === 0 && colonPick.output.includes('session-colon.jsonl: 1 replies could be sent again, 1 taken') && colonPick.output.includes('froze 1 cases'),
   colonPick.output,
 )
+// --where keeps picks non-closing keeps-short-words drops, and --note injects <system-reminder> at prompt vs last user message and hashes on resume.
+const keepsSession = (() => {
+  const file = join(resendDir, 'session-keeps.jsonl')
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+  const canon = (value: unknown): string => {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value)
+    if (Array.isArray(value)) return `[${value.map(canon).join(',')}]`
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canon(Reflect.get(value, key))}`).join(',')}}`
+  }
+  const shape = { system: [{ type: 'text', text: GUIDE }], tools: [] }
+  const shapeHash = sha(canon(shape))
+  const mPrompt = { role: 'user', content: [{ type: 'text', text: 'Check why the cache broke.' }] }
+  const mToolUse = { role: 'assistant', content: [{ type: 'tool_use', id: 'tu_1', name: 'Read', input: {} }] }
+  const mToolRes = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'ok' }] }
+  const msgs = [mPrompt, mToolUse, mToolRes]
+  const refs = msgs.map(m => sha(canon(m)))
+  const params = { model: 'claude-opus-5-5', max_tokens: 1024, output_config: { effort: 'high' }, betas: [] }
+  const requestDigest = sha(canon({ ...params, ...shape, messages: msgs }))
+  const rows = [
+    { type: 'api-request-shape', shapeHash, shape },
+    ...msgs.map((message, i) => ({ type: 'api-request-blob', hash: refs[i], message })),
+    { type: 'api-request', id: 'req-keeps', shapeHash, params, keep: 0, tail: refs, cacheControl: [], requestDigest },
+    { type: 'assistant', requestRef: 'req-keeps', version: '9.9.9', message: { role: 'assistant', content: [{ type: 'text', text: 'The {{stale cache broke CI.|dependency manifest drifted across runs.}}' }] } },
+  ]
+  writeFileSync(file, `${rows.map(row => JSON.stringify(row)).join('\n')}\n`)
+  return file
+})()
+const keepsOut = join(scratch, 'resend-keeps')
+const noteFileA = join(scratch, 'note-a.txt')
+const noteFileB = join(scratch, 'note-b.txt')
+writeFileSync(noteFileA, 'Keep short words verbatim.\n')
+writeFileSync(noteFileB, 'Different reminder text.\n')
+const dumpPrompt = join(scratch, 'dump-prompt.json')
+const dumpLast = join(scratch, 'dump-last.json')
+const keepsPick = bench(['cases', '--out', keepsOut, '--where', 'keeps', keepsSession, ...sessions], {}, RESEND)
+const keepsVerify = bench(['verify', '--out', keepsOut], {}, RESEND)
+const runPromptNote = bench(['run', '--out', keepsOut, '--arm', 'prompt-hook', '--note', `prompt-hook=g0@prompt:${noteFileA}`, '--repeats', '1'], { STUB_DUMP_MESSAGES: dumpPrompt }, RESEND)
+const runLastNote = bench(['run', '--out', keepsOut, '--arm', 'late-hook', '--note', `late-hook=g0@last:${noteFileA}`, '--repeats', '1'], { STUB_DUMP_MESSAGES: dumpLast }, RESEND)
+const noteChanged = bench(['run', '--out', keepsOut, '--arm', 'prompt-hook', '--note', `prompt-hook=g0@prompt:${noteFileB}`, '--repeats', '1'], {}, RESEND)
+const noteMoved = bench(['run', '--out', keepsOut, '--arm', 'prompt-hook', '--note', `prompt-hook=g0@last:${noteFileA}`, '--repeats', '1'], {}, RESEND)
+const promptMsgs = existsSync(dumpPrompt) ? JSON.parse(readFileSync(dumpPrompt, 'utf8')) : []
+const lastMsgs = existsSync(dumpLast) ? JSON.parse(readFileSync(dumpLast, 'utf8')) : []
+check(
+  'cases --where keeps and run --note inject <system-reminder> at prompt vs last user message and pin note hash on resume',
+  keepsPick.status === 0 && keepsPick.output.includes('session-keeps.jsonl: 1 replies could be sent again, 1 taken') && keepsPick.output.includes('froze 1 cases') &&
+    keepsVerify.status === 0 && runPromptNote.status === 0 && runLastNote.status === 0 &&
+    promptMsgs[0]?.content?.[0]?.text === '<system-reminder>\nprompt.submit hook additional context: Keep short words verbatim.\n</system-reminder>\n' &&
+    promptMsgs[0]?.content?.[1]?.text === 'Check why the cache broke.' &&
+    promptMsgs[2]?.content?.length === 1 &&
+    lastMsgs[0]?.content?.length === 1 &&
+    lastMsgs[2]?.content?.[0]?.type === 'tool_result' &&
+    lastMsgs[2]?.content?.[1]?.text === '<system-reminder>\nprompt.submit hook additional context: Keep short words verbatim.\n</system-reminder>\n' &&
+    noteChanged.status === 1 && noteChanged.output.includes('sent under another guide text') &&
+    noteMoved.status === 1 && noteMoved.output.includes('sent under another guide text'),
+  `${keepsPick.output}\n${runPromptNote.output}\n${runLastNote.output}\n${noteChanged.output}\n${noteMoved.output}`,
+)
 const strayFlag = resend(['report', '--arm', 'g0'])
 const noCommand = bench(['--out', resendOut], {}, RESEND)
 check(
