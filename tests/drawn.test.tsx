@@ -8,8 +8,8 @@ import { parse, stretches } from '../hooks/parse.ts'
 
 const FULLSCREEN = { columns: 100, rows: 40, isFullscreen: true }
 
-const mountReply = ($: Engine, text: string) =>
-  $.ui.mount({ plugin: 'cc-stretch', surface: 'terminal', component: 'AssistantMessage', props: { text, isFirstOfReply: true }, requestId: 'reply', viewport: FULLSCREEN })
+const mountReply = ($: Engine, text: string, surface: 'terminal' | 'desktop' = 'terminal') =>
+  $.ui.mount({ plugin: 'cc-stretch', surface, component: 'AssistantMessage', props: { text, isFirstOfReply: true }, requestId: `reply-${surface}`, viewport: FULLSCREEN })
 
 /** The text a node shows, its children's strings joined. */
 const textOf = (node: unknown): string => {
@@ -28,6 +28,13 @@ const onScreen = async ($: Engine, text: string) => {
   await ui.unmount()
   return rows.join(' ').replace(/\s+/g, ' ').trim()
 }
+/** What the desktop surface draws, stripping markdown link targets to their label text. */
+const onDesktop = async ($: Engine, text: string) => {
+  const ui = await mountReply($, text, 'desktop')
+  const markdown = (await ui.find({ type: 'Markdown' }))?.text ?? ''
+  await ui.unmount()
+  return markdown.replace(/\[([^\]]+)\]\(https:\/\/cc-stretch\.invalid\/[^)]+\)/g, '$1').replace(/\s+/g, ' ').trim()
+}
 const collapsed = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 describe('the benchmark skim', () => {
@@ -36,9 +43,12 @@ describe('the benchmark skim', () => {
     ['a short form over two lines', 'Before {{the first line\nand the second|the long form the screen draws open}} after.'],
     ['a short form over two lines with no long form', 'Before {{the first line\nand the second|}} after.'],
     ['a stretch with no long form', 'Plain {{words only}} here, and {{a link|a link that opens}}.'],
+    ['an unclosed stretch', 'Before {{a link|still open'],
   ] as const) {
-    test(`is what the screen draws: ${name}`, async $ => {
-      expect(collapsed(render(text, new Set()))).toBe(await onScreen($, text))
+    test(`is what the screen and desktop draw: ${name}`, async $ => {
+      const expected = collapsed(render(text, new Set()))
+      expect(expected).toBe(await onScreen($, text))
+      expect(expected).toBe(await onDesktop($, text))
     })
   }
 

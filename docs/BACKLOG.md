@@ -6,7 +6,7 @@ Checkbox marks a ticket consumed (plan written, or direct commit landed).
 ## Tickets
 
 - [ ] **plugin-folder** — an install copies the plugin, not the repo's dev tools · verdict: direct
-- [ ] **renderers-use-drawn-as** — every renderer draws a stretch the way `drawnAs` says · verdict: direct
+- [x] **renderers-use-drawn-as** — every renderer draws a stretch the way `drawnAs` says · verdict: direct
 - [x] **keyboard-item-words** — the list rule finds the reply item by the words a reply uses for it · verdict: direct
 - [x] **judge-controls** — a grading run whose judge misgrades a known answer is refused · verdict: direct
 - [ ] **bench-one-copy** — each prompt, flag list and scoring rule in the bench exists once · verdict: defer · promote when: the README's numbers are next rerun
@@ -19,12 +19,12 @@ Checkbox marks a ticket consumed (plan written, or direct commit landed).
 - [ ] **tinted-256** — the four tinted highlights stay four colours on a 256-colour terminal · verdict: defer · signal: none · promote when: a reader reports two tinted stretches in one colour
 - [ ] **tinted-neighbours** — stretches side by side on screen differ in tinted colour · verdict: pending · needs: a design call on whether neighbours on screen must differ
 - [ ] **open-colour-gap** — opened words are in their colour from their first frame · verdict: defer · signal: none · promote when: the gap shows in a recorded take
-- [ ] **wrap-across-styles** — a style change inside a word is never a place to break a row · verdict: direct · signal: a row that starts with `.` after a link, or a pressed word that moves a row on the first frame of opening · promote when: now; it breaks the promise that words on screen stay where they are
+- [x] **wrap-across-styles** — a style change inside a word is never a place to break a row · verdict: direct · signal: a row that starts with `.` after a link, or a pressed word that moves a row on the first frame of opening · promote when: now; it breaks the promise that words on screen stay where they are
 - [x] **refusal-as-answer** — a call the safety filter stopped counts as a failed call, never as an answer · verdict: direct · signal: an `ok` row whose text says it was "stopped by a safety classifier"
 - [x] **refusal-stop-says-so** — a run stopped by safety-filter refusals says that, and is not resumed on the same account unseen · verdict: direct · signal: `safeguards flagged this message` in a run's log
-- [ ] **lead-in-bold-sentence** — a bold sentence ends the words before a lone period, as a plain one does · verdict: direct
+- [x] **lead-in-bold-sentence** — a bold sentence ends the words before a lone period, as a plain one does · verdict: direct
 - [ ] **nested-note-names** — the note names a lone period inside an opened long form by its words, not "." · verdict: direct
-- [ ] **dead-letter** — a stretch with nothing on screen to press takes no keyboard letter · verdict: direct
+- [x] **dead-letter** — a stretch with nothing on screen to press takes no keyboard letter · verdict: direct
 - [ ] **growth-finishes** — a stretch still growing goes on growing when the reader opens or closes another · verdict: defer · signal: none · promote when: the jump shows in a recorded take, a reader reports it, or the growth code next changes
 - [ ] **posts-hold-opens** — the note names every stretch the reader opened, however close together two presses land · verdict: pending · needs: how far apart a click's press and release reach the terminal, a trackpad tap included
 - [ ] **desktop-lead-in** — in the desktop app, the words before a lone period open its stretch too · verdict: pending · needs: a look at the desktop app: what a drag or double-click that starts on link text does, and what `[](…)` draws

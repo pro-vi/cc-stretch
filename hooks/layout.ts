@@ -307,7 +307,8 @@ export function leadInOf(text: string): { from: number; to: number } | undefined
       const inner = bold?.[1] ?? ''
       const isBoldWhole =
         start !== -1 && start <= k && HAS_WORDS.test(inner) && !CUT_MARKUP.test(inner) &&
-        pieces.slice(start, k).every(p => p.isSpace || p.isCode || !SENTENCE_END.test(p.text))
+        pieces.slice(start, k).every(p => p.isSpace || p.isCode || !SENTENCE_END.test(p.text)) &&
+        (from === undefined || (!SENTENCE_END.test(inner) && !SENTENCE_END.test(piece.text)))
       if (!isBoldWhole) break
       k = start
       from = pieces[k]?.at
@@ -706,7 +707,7 @@ function tableRows(lines: Line[], width: number): Row[] {
   const columns = sides.map((_, c) => table.map(entries => entries[c] ?? []))
   const widthOfRuns = (runs: Run[]) => runs.reduce((cells, run) => cells + widthOf(run.text), 0)
   /** The widest piece of an entry that `wrap` keeps on one row. */
-  const widestWord = (runs: Run[]) => Math.max(0, ...runs.flatMap(run => run.text.split(/ +/).flatMap(breakables).map(widthOf)))
+  const widestWord = (runs: Run[]) => Math.max(0, ...tokensOf(runs).filter(token => !token.isSpace).map(token => token.width))
   // A frame takes a bar before each column and one after the last, and a space on each side of every entry.
   const framed = (widths: number[]) => widths.reduce((sum, w) => sum + w + 3, 1)
   const natural = columns.map(entries => Math.max(...entries.map(widthOfRuns)))
@@ -1098,8 +1099,49 @@ function bareUrlAt(text: string, at: number): string | undefined {
 }
 
 /**
+ * Splits `runs` into breakable tokens across the line's whole text, then maps each token back onto
+ * the styled run slices it covers, so a style change inside a word never adds a break point.
+ */
+function tokensOf(runs: Run[]): { pieces: Run[]; width: number; isSpace: boolean }[] {
+  const full = runs.map(run => run.text).join('')
+  if (full === '') return []
+  const rawTokens = full.split(/( +)/).flatMap(part => (part === '' ? [] : breakables(part)))
+  const tokens: { pieces: Run[]; width: number; isSpace: boolean }[] = []
+  let runIndex = 0
+  let runOffset = 0
+  for (const text of rawTokens) {
+    if (text === '') continue
+    const pieces: Run[] = []
+    let remaining = text.length
+    while (remaining > 0) {
+      const run = runs[runIndex]
+      if (run === undefined) break
+      const available = run.text.length - runOffset
+      if (available === 0) {
+        runIndex += 1
+        runOffset = 0
+        continue
+      }
+      const take = Math.min(remaining, available)
+      pieces.push({ ...run, text: run.text.slice(runOffset, runOffset + take) })
+      runOffset += take
+      remaining -= take
+      if (runOffset === run.text.length) {
+        runIndex += 1
+        runOffset = 0
+      }
+    }
+    tokens.push({ pieces, width: widthOf(text), isSpace: text.trim() === '' })
+  }
+
+  return tokens
+}
+
+/**
  * Wraps runs into rows of `width` cells, breaking at spaces and, in text without them, where
- * `breakables` allows; the first row starts with `first`, later rows with `rest`.
+ * `breakables` allows across the line's whole text; the first row starts with `first`, later rows
+ * with `rest`. A token wider than a whole row falls back to its style boundaries before cutting
+ * mid-piece, so `(https://…)` breaks at the link boundary rather than mid-URL.
  */
 function wrap(runs: Run[], width: number, first: string, rest: string, isDimLead = false): Row[] {
   const rows: Row[] = []
@@ -1119,46 +1161,59 @@ function wrap(runs: Run[], width: number, first: string, rest: string, isDimLead
     isBare = false
   }
   const breakRow = (isAtSpace = false) => {
-    const last = row.at(-1)
     let join = isAtSpace ? ' ' : ''
-    if (last !== undefined && !isBare && last.link?.isFold !== true) {
+    while (!isBare && row.length > 0) {
+      const last = row.at(-1)
+      if (last === undefined || last.link?.isFold === true) break
       const trimmed = last.text.trimEnd()
       if (trimmed !== last.text) join = ' '
       last.text = trimmed
       if (last.text === '') row.pop()
+      else break
     }
     rows.push(row)
     begin(rest)
     continuations.set(row, { join, lead: used })
   }
-
-  begin(first)
-  for (const run of runs) {
-    for (const text of run.text.split(/( +)/).flatMap(breakables)) {
-      if (text === '') continue
-      if (text.trim() === '') {
-        if (isBare) continue
-        if (used + widthOf(text) <= width) put({ ...run, text })
-        else breakRow(true)
+  const putPiece = (piece: Run) => {
+    let word = piece.text
+    while (word !== '') {
+      if (used + widthOf(word) <= width) {
+        put({ ...piece, text: word })
+        break
+      }
+      if (!isBare) {
+        breakRow()
         continue
       }
-      let word = text
-      while (word !== '') {
-        if (used + widthOf(word) <= width) {
-          put({ ...run, text: word })
-          break
-        }
-        if (!isBare) {
-          breakRow()
-          continue
-        }
-        // A word wider than a whole row is cut where the row ends.
-        const [head, tail] = cut(word, width - used)
-        put({ ...run, text: head })
-        breakRow()
-        word = tail
+      // A piece wider than a whole row is cut where the row ends.
+      const [head, tail] = cut(word, width - used)
+      put({ ...piece, text: head })
+      breakRow()
+      word = tail
+    }
+  }
+
+  begin(first)
+  for (const token of tokensOf(runs)) {
+    if (token.isSpace) {
+      if (isBare) continue
+      if (used + token.width <= width) for (const piece of token.pieces) put(piece)
+      else breakRow(true)
+      continue
+    }
+    if (used + token.width <= width) {
+      for (const piece of token.pieces) put(piece)
+      continue
+    }
+    if (!isBare) {
+      breakRow()
+      if (used + token.width <= width) {
+        for (const piece of token.pieces) put(piece)
+        continue
       }
     }
+    for (const piece of token.pieces) putPiece(piece)
   }
   rows.push(row)
 

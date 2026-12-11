@@ -210,6 +210,16 @@ describe('grow', () => {
         expect(drawnWith(grow(stretch.short, stretch.long, 1 - NEAR, nested, paint))).toEqual(open)
       })
     }
+
+    test('a lone period glued to a word does not move that word a row on the first frame of opening', async () => {
+      const [stretch] = stretches(parse('Then run the tests{{.|, then push the tag.}}'))
+      if (stretch?.long === undefined) throw new Error('no stretch')
+      const rowText = (middle: string) => layout(`Then run the tests${middle}`, 18).map(row => row.map(run => run.text).join(''))
+      const closed = rowText(link('open', stretch.key, stretch.short))
+      const frame0 = rowText(grow(stretch.short, stretch.long, 0, nested, paint))
+      expect(closed).toEqual(['Then run the', 'tests.'])
+      expect(frame0).toEqual(closed)
+    })
   })
 })
 
@@ -517,6 +527,15 @@ describe('layout', () => {
     expect(linkAt(rows, 0, 2)).toEqual({ action: 'open', key: 'k' })
   })
 
+  test('never breaks a word at a style change, while breaking a row-wide token at its link boundary before cutting a URL', async () => {
+    const rowsOfText = (text: string, width: number) => layout(text, width).map(row => row.map(run => run.text).join(''))
+    expect(rowsOfText(`It merged 3 days ago${link('open', 'k', '.')}`, 20)).toEqual(['It merged 3 days', 'ago.'])
+    expect(rowsOfText('Takes about **12**ms', 14)).toEqual(['Takes about', '12ms'])
+    expect(rowsOfText('一二三四**五**。', 10)).toEqual(['一二三四', '五。'])
+    // A token wider than a whole row breaks between `(` and the URL rather than cutting mid-URL.
+    expect(rowsOfText('(https://example.io/a)', 20)).toEqual(['(', 'https://example.io/a', ')'])
+  })
+
   test('finds the hyperlink drawn at a cell, and none beside it', async () => {
     const rows = layout('See [the docs](https://x.invalid/d) or https://x.invalid/u now', 80)
     // "See the docs or https://x.invalid/u now"
@@ -546,6 +565,9 @@ describe('layout', () => {
     expect(leadIn('The **cache key** is stale')).toBe('The **cache key** is stale')
     expect(leadIn('See **[docs](https://x.y)** now')).toBe('now')
     expect(leadIn('So **it failed. Then it** passed')).toBe('passed')
+    expect(leadIn('**Done.** The tests pass')).toBe('The tests pass')
+    expect(leadIn("**Fix main's e2e first.** It unblocks #218")).toBe('It unblocks #218')
+    expect(leadIn('**Done.**')).toBe('**Done.**')
     expect(leadIn('✅ Tests pass')).toBe('Tests pass')
     expect(leadIn('See [docs](https://x.y)')).toBeUndefined()
     expect(leadIn('Use `**` a b**')).toBeUndefined()
@@ -1585,6 +1607,10 @@ test('on the main screen, every stretch is drawn open, and the first such reply 
   const later = await mountReply($, MAIN_SCREEN, REPLY, 'terminal', 'reply-2')
   expect(await hasNote(later)).toBe(false)
   await later.unmount()
+
+  const unclosed = await mountReply($, MAIN_SCREEN, 'Before {{short|unclosed long', 'terminal', 'reply-3')
+  expect(await shown(unclosed)).toBe('Before short')
+  await unclosed.unmount()
   // Drawn again, the first reply keeps it.
   const again = await mountReply($, MAIN_SCREEN)
   expect(await hasNote(again)).toBe(true)
@@ -2333,15 +2359,25 @@ describe('keyboard', () => {
     await ui.unmount()
   })
 
-  test('a stretch with an empty short form and no words before it draws no link and opens from no letter', async ($, on) => {
+  test('a stretch with an empty short form and no words before it draws no link and takes no keyboard letter', async ($, on) => {
     const text = '{{|hidden words}} after {{shown|more}}.'
     engine(on, [text])
     const ui = await mountReply($, FULLSCREEN, text)
     await down(ui)
-    expect(await letters(ui)).toEqual(['s'])
+    expect(await letters(ui)).toEqual(['a'])
     expect(await type($, 'a')).toBe('')
     await ui.advance(2000)
-    expect(await textIn(ui)).not.toContain('hidden words')
+    expect(await textIn(ui)).toBe('after more «.')
+    await ui.unmount()
+  })
+
+  test('a reply holding only an empty short form with no words before it puts up no letters and swallows no key', async ($, on) => {
+    const alone = '{{|hidden words}} after text.'
+    engine(on, [alone])
+    const ui = await mountReply($, FULLSCREEN, alone)
+    await down(ui)
+    expect(await letters(ui)).toEqual([])
+    expect(await type($, 'a')).toBe('a')
     await ui.unmount()
   })
 

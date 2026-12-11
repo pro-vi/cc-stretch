@@ -4,7 +4,7 @@ import { durationOf, grow } from './grow'
 import type { Motion } from './grow'
 import { continuationOf, gutterOf, hrefAt, isMarkup, isWebLink, layout, link, linkAt, namesOf, openedOf, sectionOf, targetsIn, tint, widthOf, withCloser, withLeadIns, withoutStretch } from './layout'
 import type { Action, FoldGutter, OpenedStretch, Row, Run } from './layout'
-import { isLinkable, parse } from './parse'
+import { drawnAs, parse } from './parse'
 import { DEFAULT_LOOK, drawsHighlight, lookProps } from './look'
 import type { Hex } from './contrast'
 import type { DrawnLook } from './look'
@@ -196,16 +196,22 @@ function compose(segments: Segment[], state: State, tints: ReadonlyMap<string, T
       .map(part => (typeof part === 'string' ? part : draw(part)))
       .join('')
   const draw = (stretch: Stretch): string => {
-    if (stretch.long === undefined || !stretch.isClosed) return stretch.short
-    // A short form over several lines is drawn open, or as written when its long form is empty.
-    if (!isLinkable(stretch)) return stretch.long.length === 0 ? stretch.short : write(stretch.long)
-    const colours = tints.get(stretch.key)
-    const paint = (word: string) => (colours === undefined || isMarkup(word) ? word : tint(colours.words, word))
-    if (state.growth?.key === stretch.key) return grow(stretch.short, stretch.long, easeInOut(state.growth.progress), draw, paint)
-    if (!state.open.includes(stretch.key)) return link('open', stretch.key, stretch.short)
-    const closer = link('close', stretch.key, '«')
-    const long = grow(stretch.short, stretch.long, 1, draw, paint)
-    return withCloser(long, colours === undefined ? closer : tint(colours.closer, closer), '\n')
+    const long = stretch.long ?? []
+    switch (drawnAs(stretch)) {
+      case 'text':
+        return stretch.short
+      case 'open':
+        return long.length === 0 ? stretch.short : write(long)
+      case 'link': {
+        const colours = tints.get(stretch.key)
+        const paint = (word: string) => (colours === undefined || isMarkup(word) ? word : tint(colours.words, word))
+        if (state.growth?.key === stretch.key) return grow(stretch.short, long, easeInOut(state.growth.progress), draw, paint)
+        if (!state.open.includes(stretch.key)) return link('open', stretch.key, stretch.short)
+        const closer = link('close', stretch.key, '«')
+        const opened = grow(stretch.short, long, 1, draw, paint)
+        return withCloser(opened, colours === undefined ? closer : tint(colours.closer, closer), '\n')
+      }
+    }
   }
 
   return write(segments, true)

@@ -3,9 +3,9 @@ import type { ClassicEventOf, ClassicResultOf, EngineInterface, Register, Render
 
 import { durationOf, grow, motionOf } from './grow'
 import { GUIDE, takesTrialGuide } from './guide'
-import { codeSpan, hideLongForms, isLinkable, isOpenable, newStreamState, paragraphsOf, parentOf, parse, stretches } from './parse'
+import { codeSpan, drawnAs, hideLongForms, isLinkable, isOpenable, newStreamState, paragraphsOf, parentOf, parse, stretches } from './parse'
 import type { Segment, StreamState, Stretch } from './parse'
-import { frameAsMarkdown, isWebLink, namesOf, openedOf, targetsIn, withCloser, withoutStretch } from './layout'
+import { frameAsMarkdown, isWebLink, namesOf, openedOf, sectionOf, targetsIn, withCloser, withoutStretch } from './layout'
 import type { Action, OpenedStretch } from './layout'
 import { contrastOn, hex, mix } from './contrast'
 import type { Hex, Rgb } from './contrast'
@@ -836,8 +836,13 @@ async function lettersFor($: EngineInterface, action: Action): Promise<{ letter:
   const paragraphs = replies.flatMap(({ reply }) => reply.paragraphs)
   const targets = await Promise.all(
     paragraphs.map(async ({ member, text }) => {
+      const parts = parse(text)
+      const names = namesOf(parts)
+      const sectionKey = sectionOf(parts)?.key
       const open = await read($, memberOf(openStretches, { requestId: member }))
-      return targetsIn(parse(text), open, action).map(stretch => ({ member, key: stretch.key }))
+      return targetsIn(parts, open, action)
+        .filter(stretch => action === 'close' || sectionKey === stretch.key || (names.get(stretch.key) ?? '') !== '')
+        .map(stretch => ({ member, key: stretch.key }))
     }),
   )
 
@@ -919,19 +924,25 @@ function linkedMarkdown(parts: Segment[], open: readonly string[], all: Stretch[
   return parts
     .map(part => {
       if (typeof part === 'string') return part
-      if (!isOpenable(part) || part.long === undefined) return part.short
-      // A short form over several lines is drawn open, or as written when its long form is empty.
-      if (!isLinkable(part)) return part.long.length === 0 ? part.short : linkedMarkdown(part.long, open, all, links, growth)
-      if (growth?.key === part.key) return frameAsMarkdown(grow(part.short, part.long, growth.progress, nested => linkedMarkdown([nested], open, all, links)))
-      const index = all.indexOf(part)
-      if (open.includes(part.key)) {
-        const close = `${HREF}close/${index}`
-        links.push(close)
-        return withCloser(linkedMarkdown(part.long, open, all, links, growth), `[«](${close})`, '\n\n')
+      const long = part.long ?? []
+      switch (drawnAs(part)) {
+        case 'text':
+          return part.short
+        case 'open':
+          return long.length === 0 ? part.short : linkedMarkdown(long, open, all, links, growth)
+        case 'link': {
+          if (growth?.key === part.key) return frameAsMarkdown(grow(part.short, long, growth.progress, nested => linkedMarkdown([nested], open, all, links)))
+          const index = all.indexOf(part)
+          if (open.includes(part.key)) {
+            const close = `${HREF}close/${index}`
+            links.push(close)
+            return withCloser(linkedMarkdown(long, open, all, links, growth), `[«](${close})`, '\n\n')
+          }
+          const href = `${HREF}open/${index}`
+          links.push(href)
+          return `[${labelOf(part.short)}](${href})`
+        }
       }
-      const href = `${HREF}open/${index}`
-      links.push(href)
-      return `[${labelOf(part.short)}](${href})`
     })
     .join('')
 }
@@ -963,9 +974,22 @@ async function timeOf($: EngineInterface): Promise<number | undefined> {
   }
 }
 
-/** A reply with every stretch drawn as its long form. */
+/** A reply with every stretch drawn as its long form, following `drawnAs`. */
 function writeOpen(parts: Segment[]): string {
-  return parts.map(part => (typeof part === 'string' ? part : part.long === undefined ? part.short : writeOpen(part.long))).join('')
+  return parts
+    .map(part => {
+      if (typeof part === 'string') return part
+      const long = part.long ?? []
+      switch (drawnAs(part)) {
+        case 'text':
+          return part.short
+        case 'open':
+          return long.length === 0 ? part.short : writeOpen(long)
+        case 'link':
+          return writeOpen(long)
+      }
+    })
+    .join('')
 }
 
 function isSameStretch(a: OpenedStretch, b: OpenedStretch): boolean {
