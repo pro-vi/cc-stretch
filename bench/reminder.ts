@@ -75,7 +75,7 @@ for (const path of paths) {
     recordedProduct += 1
     continue
   }
-  const begun = session.turns[0]?.at ?? ''
+  const begun = session.turns[0]?.promptAt ?? session.turns[0]?.at ?? ''
   if (since !== undefined && (begun === '' || before(begun, since))) continue
   if (until !== undefined && begun !== '' && after(begun, until)) continue
 

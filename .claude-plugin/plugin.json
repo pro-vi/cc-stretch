@@ -46,6 +46,12 @@
       "description": "Whether the plugin registers classic.MessageDisplay to show each stretch as its short form while a reply streams. Off, the hook is not registered, so raw markup shows until the reply finishes and a setup with managed settings has no skipped hook to report for it.",
       "default": true
     },
+    "longContextReminder": {
+      "type": "boolean",
+      "title": "Long-context reminder",
+      "description": "Whether the plugin attaches a short stretchtext reminder once live context reaches 200,000 tokens, at prompt submit and via classic.PostToolBatch across heavy tool loops (stopping automatically once compaction drops context below 200,000). Off, classic.PostToolBatch is not registered, so a setup with managed settings has no skipped hook to report for it.",
+      "default": true
+    },
     "trialGuide": {
       "type": "string",
       "title": "Guide on trial",
@@ -55,7 +61,7 @@
     "trialReminder": {
       "type": "string",
       "title": "Long-context reminder on trial",
-      "description": "For testing a prompt.submit stretchtext reminder in long sessions: the absolute path of a text file holding the reminder. Half of your sessions, picked independently of trialGuide by their id, attach that text as prompt.submit context whenever live context tokens reach 200,000 or more (stopping automatically when compaction drops tokens below 200,000). A missing or empty file sends no reminder. Empty for none.",
+      "description": "For comparing a candidate long-context reminder on your own sessions: the absolute path of a text file holding the reminder. Half of your sessions, picked independently of trialGuide by their id, attach that text at 200,000+ context tokens in place of the default reminder (or instead of silence when longContextReminder is off). A missing or empty file keeps the default behavior. Empty for none.",
       "default": ""
     }
   }

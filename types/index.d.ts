@@ -51,8 +51,10 @@ declare module 'claude-code' {
       streams: Record<string, { open: { isLong: boolean }[]; fence: string | undefined; span: string | undefined } | null>
       /** The guide this session carries under the `trialGuide` setting, once settled; null until then. */
       guide: string | null
-      /** The long-context prompt.submit reminder this session carries under `trialReminder`, once settled; null until then. */
+      /** The long-context reminder this session carries under `trialReminder`, once settled; null until then. */
       reminder: string | null
+      /** Context token count when the last long-context reminder was attached; 0 before any or after compaction below 200k. */
+      remindedAt: number
     }
   }
 }

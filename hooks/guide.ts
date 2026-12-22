@@ -33,11 +33,26 @@ export function takesTrialGuide(id: string): boolean {
   return ((hash ^ (hash >>> 16)) & 1) === 1
 }
 
-/** Input-token threshold above which a session on a reminder trial attaches its prompt.submit reminder. */
+/** Input-token threshold above which the plugin attaches a long-context stretchtext reminder. */
 export const REMINDER_THRESHOLD = 200_000
+
+/**
+ * Context growth (in tokens) after the last reminder before `classic.PostToolBatch` re-attaches it
+ * during a long tool loop, keeping the rules within 100k tokens of the reply once past 200k.
+ */
+export const REMINDER_INTERVAL = 100_000
 
 /** Prefix used to identify reminder attachments in transcripts without colliding with reading notes (`Stretchtext:`). */
 export const REMINDER_PREFIX = 'Stretchtext reminder'
+
+/**
+ * Default long-context reminder attached once live context reaches REMINDER_THRESHOLD (~55 tokens),
+ * restating the three rules that fade past 200k tokens.
+ */
+export const REMINDER =
+  `${REMINDER_PREFIX} (long context): every long form must keep every word of its short form verbatim and in the same order; ` +
+  "never write a bare label like `- {{Cause:|...}}` (put the claim in the stretch after `Cause:`); " +
+  'and stretch individual list items, never whole sections or lists.'
 
 /**
  * Whether the session `id` is one of the half that carry a long-context reminder on trial, under

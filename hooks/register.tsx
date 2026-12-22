@@ -2,7 +2,7 @@ import { atom, memberOf, read, update } from 'claude-code'
 import type { ClassicEventOf, ClassicResultOf, EngineInterface, Register, RenderInput, RenderNode, SessionMessage } from 'claude-code'
 
 import { durationOf, grow, motionOf } from './grow'
-import { GUIDE, REMINDER_THRESHOLD, takesTrialGuide, takesTrialReminder } from './guide'
+import { GUIDE, REMINDER, REMINDER_INTERVAL, REMINDER_THRESHOLD, takesTrialGuide, takesTrialReminder } from './guide'
 import { codeSpan, drawnAs, hideLongForms, isLinkable, isOpenable, newStreamState, paragraphsOf, parentOf, parse, stretches } from './parse'
 import type { Segment, StreamState, Stretch } from './parse'
 import { frameAsMarkdown, isWebLink, namesOf, openedOf, sectionOf, targetsIn, withCloser, withoutStretch } from './layout'
@@ -34,6 +34,8 @@ const streamCheckpoints = atom({ plugin: 'cc-stretch', key: 'streams' } as const
 const sessionGuide = atom({ plugin: 'cc-stretch', key: 'guide' } as const, null)
 /** Plugin state, so that a session's long-context reminder stays one text once settled on its first deep turn. */
 const sessionReminder = atom({ plugin: 'cc-stretch', key: 'reminder' } as const, null)
+/** Plugin state, tracking the context token count at the last long-context reminder across reloads. */
+const remindedAt = atom({ plugin: 'cc-stretch', key: 'remindedAt' } as const, 0)
 
 // The highlight colours the toolbar offers: deep colours, whose text turns light. A light highlight would draw
 // dark text on a light ground, as a selection does. No text colour is offered: links, code and the
@@ -54,7 +56,7 @@ const OUTPUT_STYLE = 'cc-stretch:stretchtext'
 const GUIDE_SKIPPED_NOTE =
   'cc-stretch: Claude Code has not asked this plugin for its writing guide, so Claude is not told to write stretches. ' +
   'Claude Code skips that step for the plugins a person installs on a machine with managed settings and on a Team or Enterprise account. ' +
-  `Run /output-style ${OUTPUT_STYLE} to load the stretchtext guide as an output style there (and turn off systemPromptGuide and filterWhileStreaming in /plugin Configure options to stop skipped-hook notices), unless an administrator changes that in managed settings.`
+  `Run /output-style ${OUTPUT_STYLE} to load the stretchtext guide as an output style there (and turn off systemPromptGuide, filterWhileStreaming and longContextReminder in /plugin Configure options to stop skipped-hook notices), unless an administrator changes that in managed settings.`
 
 // Where the palette setting or the theme setting names a palette, the words a stretch adds are drawn
 // in Claude Code's own theme colours (its 2.1.300 values for warning, autoAccept, planMode and
@@ -390,23 +392,53 @@ async function guideOf($: EngineInterface, file: string): Promise<string> {
 }
 
 /**
- * The long-context prompt.submit reminder for this session: '' unless `file` is set and the
- * session's id falls in the reminder trial arm. Settled once per session on its first deep turn so
- * later edits to `file` do not change the arm mid-session.
+ * The long-context reminder for this session: the default `REMINDER` when `enabled` is true (or
+ * `''` when off), swapped for `file` on the half of sessions `takesTrialReminder` picks. Settled
+ * once per session on its first deep turn so later edits to `file` do not change the arm mid-session.
  */
-async function reminderOf($: EngineInterface, file: string): Promise<string> {
-  if (file === '') return ''
+async function reminderOf($: EngineInterface, file: string, enabled: boolean): Promise<string> {
+  const base = enabled ? REMINDER : ''
+  if (file === '') return base
   const settled = await read($, sessionReminder)
   if (settled !== null) return settled
-  let reminder = ''
+  let reminder = base
   try {
-    if (takesTrialReminder(await $.session.id())) reminder = (await $.fs.read(file)).trim()
+    if (takesTrialReminder(await $.session.id())) reminder = (await $.fs.read(file)).trim() || base
   } catch {
-    // Missing or unreadable file sends no reminder.
+    // Missing or unreadable file keeps the default reminder (or silence when off).
   }
   await update($, sessionReminder, () => reminder)
 
   return reminder
+}
+
+const CHARS_PER_TOKEN = 4
+const MAX_BATCH_ESTIMATE_CHARS = 4_000_000
+
+/**
+ * Rough token size of the tool responses about to enter the next model request. Bounded in size
+ * and depth so a large or cyclic tool output never stalls `classic.PostToolBatch`.
+ */
+function batchTokenEstimate(toolCalls: readonly { tool_response?: unknown }[]): number {
+  let chars = 0
+  const seen = new Set<object>()
+  const walk = (value: unknown, depth: number): void => {
+    if (chars >= MAX_BATCH_ESTIMATE_CHARS || depth > 8 || value === null || value === undefined) return
+    if (typeof value === 'string') {
+      chars += value.length
+      return
+    }
+    if (typeof value !== 'object') return
+    if (seen.has(value)) return
+    seen.add(value)
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item, depth + 1)
+    } else {
+      for (const item of Object.values(value)) walk(item, depth + 1)
+    }
+  }
+  for (const call of toolCalls) walk(call.tool_response, 0)
+  return Math.ceil(chars / CHARS_PER_TOKEN)
 }
 
 /** The active output style's name from Claude Code's settings, or '' when absent or unreadable. */
@@ -443,11 +475,13 @@ export const register: Register = (on, options) => {
   const forcedPalette = forcedPaletteOf(options.palette)
   const startsOn = options.startOn !== false
   const motion = motionOf(options.motion)
-  // Leaving prompt.compose or classic.MessageDisplay unregistered when its setting is false lets
-  // managed, Team and Enterprise setups run with /output-style cc-stretch:stretchtext and no
-  // skipped-hook notices (as of Claude Code 2.1.309, which reports each skipped hook once per session).
+  // Leaving prompt.compose, classic.MessageDisplay or classic.PostToolBatch unregistered when its
+  // setting is false lets managed, Team and Enterprise setups run with /output-style
+  // cc-stretch:stretchtext and no skipped-hook notices (as of Claude Code 2.1.309, which reports
+  // each skipped hook once per session).
   const sendsGuide = options.systemPromptGuide !== false
   const filtersStreaming = options.filterWhileStreaming !== false
+  const remindsLongContext = options.longContextReminder !== false
 
   on('command.run', { command: 'cc-stretch:stretch' }, async ($, e) => {
     const asked = e.args.trim().toLowerCase()
@@ -623,17 +657,52 @@ export const register: Register = (on, options) => {
           : 'Stretchtext: no click on a stretch of your last reply was recorded. The reader may have read only the short forms; where clicks do not reach the plugin (the classic renderer, apps other than the terminal and the Claude desktop app), every stretch was drawn open.',
       )
     }
-    if (trialReminder !== '') {
-      const tokens = (await $.session.usage().catch(() => undefined))?.context?.tokens ?? 0
-      if (tokens >= REMINDER_THRESHOLD) {
-        const reminder = await reminderOf($, trialReminder)
-        if (reminder !== '') extra.push(reminder)
+    if (remindsLongContext || trialReminder !== '') {
+      const tokens = (await $.session.usage().catch(() => undefined))?.context?.tokens
+      if (tokens !== undefined) {
+        if (tokens >= REMINDER_THRESHOLD) {
+          const reminder = await reminderOf($, trialReminder, remindsLongContext)
+          if (reminder !== '') {
+            extra.push(reminder)
+            await update($, remindedAt, () => tokens)
+          }
+        } else if ((await read($, remindedAt)) !== 0) {
+          await update($, remindedAt, () => 0)
+        }
       }
     }
     if (extra.length === 0) return next(e)
 
     return next({ ...e, context: [...(e.context ?? []), ...extra] })
   }).catch(($, e, next) => next(e))
+
+  // Long tool loops can cross 200k tokens mid-turn (after prompt.submit saw <200k) or pile another
+  // 100k+ tokens on top of an earlier reminder. classic.PostToolBatch fires once per resolved batch
+  // before the next model request without turning off tool streaming or web-tool backgrounding
+  // (unlike tool.call / tool.run, checked on Claude Code 2.1.355).
+  if (remindsLongContext || trialReminder !== '')
+    on('classic.PostToolBatch', async ($, e, next) => {
+      const answer = await next(e)
+      try {
+        if (e.agent_id !== undefined || !(await isOn($, startsOn))) return answer
+        const usageTokens = (await $.session.usage().catch(() => undefined))?.context?.tokens
+        if (usageTokens === undefined) return answer
+        const tokens = usageTokens + batchTokenEstimate(e.tool_calls)
+        const lastAt = await read($, remindedAt)
+        if (tokens < REMINDER_THRESHOLD) {
+          if (lastAt !== 0) await update($, remindedAt, () => 0)
+          return answer
+        }
+        const baseline = tokens < lastAt ? 0 : lastAt
+        if (tokens - baseline < REMINDER_INTERVAL) return answer
+        const reminder = await reminderOf($, trialReminder, remindsLongContext)
+        if (reminder === '') return answer
+        await update($, remindedAt, () => tokens)
+        return { ...answer, additionalContext: [...(answer.additionalContext ?? []), reminder] }
+      } catch {
+        return answer
+      }
+    }).catch(($, e, next) => next(e))
 
   // The reply that says why stretches are open on the main screen: the first drawn there since the
   // plugin loaded. As of Claude Code 2.1.301 a render hook cannot write plugin state, so it is kept here.

@@ -18,6 +18,8 @@ export type Turn = {
   prompt: string
   /** The text after the turn's last tool call: what the person reads as the answer. */
   reply: string
+  /** When the user prompt that opened this turn was recorded, as the transcript stamps it. */
+  promptAt?: string
   /** When the reply's last text was written, as the transcript stamps it. */
   at?: string
   /**
@@ -125,13 +127,15 @@ export function sessionOf(path: string): Session {
   const systems = new Map<string, string>()
   const guidedShapes = new Map<string, boolean>()
   const requests = new Map<string, { shapeHash: string; model?: string }>()
-  let current: { prompt: string; texts: string[]; request?: string; context?: number; at?: string; reminded?: boolean } | null = null
+  let current: { prompt: string; promptAt?: string; texts: string[]; request?: string; context?: number; at?: string; reminded?: boolean } | null = null
   const close = () => {
     if (current && current.texts.length > 0) {
       const request = requests.get(current.request ?? '')
       const guided = request === undefined ? undefined : guidedShapes.get(request.shapeHash)
       turns.push({
-        session, index: turns.length, prompt: current.prompt, reply: current.texts.join('\n\n').trim(), at: current.at, guided, context: current.context,
+        session, index: turns.length, prompt: current.prompt, reply: current.texts.join('\n\n').trim(),
+        ...(current.promptAt !== undefined && { promptAt: current.promptAt }),
+        at: current.at, guided, context: current.context,
         ...(current.reminded === true && { reminded: true }),
         ...(request !== undefined && guided !== undefined && { shapeHash: request.shapeHash, model: request.model }),
       })
@@ -160,7 +164,7 @@ export function sessionOf(path: string): Session {
     }
     if (isPrompt(row)) {
       close()
-      current = { prompt: textOf(row.message?.content).trim(), texts: [] }
+      current = { prompt: textOf(row.message?.content).trim(), promptAt: row.timestamp, texts: [] }
       continue
     }
     if (row.type === 'attachment' && row.attachment?.type === 'hook_additional_context') {

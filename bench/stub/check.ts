@@ -1135,10 +1135,10 @@ mkdirSync(remDir, { recursive: true })
 const longFiller = 'word '.repeat(155).trim()
 const cleanStretched = `Answer: {{The build fails.|The build fails on a stale cache.}} ${longFiller}`
 const brokenWordDrop = `Answer: {{The build fails.|CI broke because the cache key missed lockfile hashes.}} ${longFiller}`
-const writeRemSession = (id: string, guideText: string, reminded: boolean, reply: string, at: string) => {
+const writeRemSession = (id: string, guideText: string, reminded: boolean, reply: string, at: string, promptAt = at) => {
   const rows: unknown[] = [
     { type: 'api-request-shape', shapeHash: `sh-${id}`, shape: { system: [{ type: 'text', text: guideText }] } },
-    { type: 'user', origin: { kind: 'human' }, timestamp: at, message: { role: 'user', content: 'turn 1' } },
+    { type: 'user', origin: { kind: 'human' }, timestamp: promptAt, message: { role: 'user', content: 'turn 1' } },
     { type: 'api-request', id: `req1-${id}`, shapeHash: `sh-${id}`, params: { model: 'claude-opus-5-5' } },
     { type: 'assistant', requestRef: `req1-${id}`, timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: cleanStretched }], usage: { input_tokens: 1000, cache_read_input_tokens: 90_000 } } },
     { type: 'user', origin: { kind: 'human' }, timestamp: at, message: { role: 'user', content: 'turn 2' } },
@@ -1161,17 +1161,21 @@ const writeRemSession = (id: string, guideText: string, reminded: boolean, reply
 }
 // session-0 => takesTrialReminder true, takesTrialGuide false (shipped + on)
 // session-1 => takesTrialReminder false, takesTrialGuide true (snc + off)
+// session-pre => prompt started before --since even though turn 0's reply arrived after --since; must be excluded.
 const remFiles = [
   writeRemSession('session-0', GUIDE, true, cleanStretched, '2026-12-11T11:00:00Z'),
   writeRemSession('session-1', GUIDE, false, brokenWordDrop, '2026-12-11T11:05:00Z'),
+  writeRemSession('session-pre', GUIDE, true, cleanStretched, '2026-12-11T10:45:00Z', '2026-12-11T10:00:00Z'),
 ]
 const remNoPeek = bench(['--since', '2026-12-11T10:30:00Z', '--sessions', ...remFiles], {}, REMINDER)
 const remRead = bench(['--since', '2026-12-11T10:30:00Z', ...remFiles], {}, REMINDER)
 const remSession0 = sessionOf(remFiles[0]!)
+const remSessionPre = sessionOf(remFiles[2]!)
 check(
-  'transcripts.ts captures both opened stretches and reminded from one hook_additional_context row, and reminder.ts runs no-peek and full reads',
+  'transcripts.ts captures opened stretches, reminded, and promptAt; reminder.ts excludes pre-since prompts and runs no-peek and full reads',
   remSession0.turns[0]?.opened?.has('The build fails.') === true &&
     remSession0.turns[1]?.reminded === true &&
+    remSessionPre.turns[0]?.promptAt === '2026-12-11T10:00:00Z' &&
     remNoPeek.status === 0 &&
     remNoPeek.output.includes('| turns carrying reminder attachment | 0 / 1 | 1 / 1 |') &&
     !remNoPeek.output.includes('Word Drop') &&

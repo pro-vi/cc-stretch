@@ -4,7 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import { durationOf, FAST_MS, grow, motionOf } from '../hooks/grow'
 import { contrastOn } from '../hooks/contrast'
-import { GUIDE, REMINDER_THRESHOLD, takesTrialGuide, takesTrialReminder } from '../hooks/guide'
+import { GUIDE, REMINDER, REMINDER_INTERVAL, REMINDER_THRESHOLD, takesTrialGuide, takesTrialReminder } from '../hooks/guide'
 import { DEFAULT_LOOK, lookOf, marksSetting } from '../hooks/look'
 import { asArriving, foldArrow, frameAsMarkdown, gutterOf, hrefAt, layout, leadInOf, link, linkAt, namesOf, sectionOf, tint, widthOf, withCloser, withLeadIns } from '../hooks/layout'
 import { closeAfter, hideLongForms, newStreamState, paragraphsOf, parse, stretches } from '../hooks/parse'
@@ -2045,10 +2045,17 @@ describe('a guide on trial', () => {
   })
 })
 
-describe('a long-context reminder on trial', () => {
+describe('long-context stretchtext reminders', () => {
   const FILE = '/tmp/candidate-reminder.txt'
-  const REMINDER = 'Stretchtext reminder (long context): keep short words verbatim.'
-  const reminderUnder = (on: On, id: string, tokens: () => number | Error, file: () => string, messages: () => SessionMessage[] = () => []) => {
+  const CANDIDATE = 'Stretchtext reminder (long context): keep short words verbatim.'
+  const reminderUnder = (
+    on: On,
+    id: string,
+    tokens: () => number | Error,
+    file: () => string,
+    messages: () => SessionMessage[] = () => [],
+    batchBase: () => { additionalContext?: string[] } = () => ({}),
+  ) => {
     const state = { reads: [] as string[], context: undefined as readonly string[] | undefined }
     on('session.messages', () => ({ value: messages() }))
     on('session.id', () => {
@@ -2068,9 +2075,15 @@ describe('a long-context reminder on trial', () => {
       state.context = e.context
       return { text: e.text, context: e.context }
     })
+    on('classic.PostToolBatch', () => batchBase())
     return state
   }
   const submit = ($: Engine) => $.prompt.submit({ text: 'continue', wait: false, origin: { kind: 'composer' } })
+  const batch = ($: Engine, opts: { agent_id?: string; tool_response?: unknown } = {}) =>
+    $.classic.PostToolBatch({
+      ...(opts.agent_id !== undefined && { agent_id: opts.agent_id }),
+      tool_calls: [{ tool_name: 'Read', tool_input: {}, tool_use_id: 'tu-1', ...(opts.tool_response !== undefined && { tool_response: opts.tool_response }) }],
+    })
 
   test('splits about half of all session ids independently of trialGuide', async () => {
     const cells = { tt: 0, tf: 0, ft: 0, ff: 0 }
@@ -2084,10 +2097,9 @@ describe('a long-context reminder on trial', () => {
     expect([takesTrialReminder('session-0'), takesTrialReminder('session-1')]).toEqual([true, false])
   })
 
-  test('attaches the reminder only at or above 200k tokens, keeps its first text, and stops after compaction drops below 200k', { options: { trialReminder: ` ${FILE} ` } }, async ($, on) => {
+  test('attaches the default reminder at 200k+ on prompt.submit with no file or id reads, and stops below 200k', async ($, on) => {
     let tokens = REMINDER_THRESHOLD - 1
-    let text = `${REMINDER}\n`
-    const state = reminderUnder(on, 'session-0', () => tokens, () => text)
+    const state = reminderUnder(on, 'session-1', () => tokens, () => CANDIDATE)
 
     await submit($)
     expect(state.context).toBeUndefined()
@@ -2096,6 +2108,80 @@ describe('a long-context reminder on trial', () => {
     tokens = REMINDER_THRESHOLD
     await submit($)
     expect(state.context).toEqual([REMINDER])
+    expect(state.reads).toEqual([])
+
+    tokens = 126_000
+    await submit($)
+    expect(state.context).toBeUndefined()
+  })
+
+  test('fires PostToolBatch on mid-loop 200k crossings (including batch output size), throttles by 100k, and resets after compaction', async ($, on) => {
+    let tokens = 150_000
+    reminderUnder(on, 'session-1', () => tokens, () => CANDIDATE)
+
+    // Still below 200k including tool output: silent.
+    expect((await batch($, { tool_response: 'x'.repeat(20_000) })).additionalContext).toBeUndefined()
+
+    // Usage is 180k + 100k chars (~25k tokens) = 205k >= 200k: fires immediately on mid-loop crossing.
+    tokens = 180_000
+    const crossed = await batch($, { tool_response: 'x'.repeat(100_000) })
+    expect(crossed.additionalContext).toEqual([REMINDER])
+
+    // Subsequent small batches (< 100k growth since 205k) stay silent.
+    tokens = 205_000 + REMINDER_INTERVAL - 10_000
+    expect((await batch($)).additionalContext).toBeUndefined()
+
+    // Heavy tool burst adding >= 100k tokens re-attaches once, then goes quiet again.
+    tokens = 205_000 + REMINDER_INTERVAL
+    expect((await batch($)).additionalContext).toEqual([REMINDER])
+    tokens = 205_000 + REMINDER_INTERVAL + 20_000
+    expect((await batch($)).additionalContext).toBeUndefined()
+
+    // Compaction drops tokens below 200k: silent, resets baseline so the next 200k crossing fires immediately.
+    tokens = 90_000
+    expect((await batch($)).additionalContext).toBeUndefined()
+    tokens = REMINDER_THRESHOLD
+    expect((await batch($)).additionalContext).toEqual([REMINDER])
+  })
+
+  test('PostToolBatch respects prompt.submit baseline, skips subagents, preserves lower context, and stays silent when off', async ($, on) => {
+    let tokens = 220_000
+    const state = reminderUnder(on, 'session-1', () => tokens, () => CANDIDATE, () => [], () => ({ additionalContext: ['existing'] }))
+
+    // prompt.submit fires at 220k and records baseline; immediate PostToolBatch at 250k (< +100k) adds nothing.
+    await submit($)
+    expect(state.context).toEqual([REMINDER])
+    tokens = 250_000
+    expect((await batch($)).additionalContext).toEqual(['existing'])
+
+    // Subagent batches at 400k never fire and do not advance the main loop's baseline.
+    tokens = 400_000
+    expect((await batch($, { agent_id: 'sub-1' })).additionalContext).toEqual(['existing'])
+
+    // Main-thread batch at 400k (>= 220k + 100k) appends after lower hooks' context.
+    expect((await batch($)).additionalContext).toEqual(['existing', REMINDER])
+  })
+
+  test('with longContextReminder off, stays silent at 200k+ on both prompt.submit and PostToolBatch', { options: { longContextReminder: false } }, async ($, on) => {
+    const state = reminderUnder(on, 'session-0', () => 300_000, () => CANDIDATE)
+    await submit($)
+    expect(state.context).toBeUndefined()
+    expect((await batch($)).additionalContext).toBeUndefined()
+    expect(state.reads).toEqual([])
+  })
+
+  test('with longContextReminder off and trialReminder set, runs an off-vs-file trial and settles the file text once', { options: { longContextReminder: false, trialReminder: ` ${FILE} ` } }, async ($, on) => {
+    let tokens = REMINDER_THRESHOLD - 1
+    let text = `${CANDIDATE}\n`
+    const state = reminderUnder(on, 'session-0', () => tokens, () => text)
+
+    await submit($)
+    expect(state.context).toBeUndefined()
+    expect(state.reads).toEqual([])
+
+    tokens = REMINDER_THRESHOLD
+    await submit($)
+    expect(state.context).toEqual([CANDIDATE])
     expect(state.reads).toEqual(['id', FILE])
 
     // Editing the file mid-session does not change the settled text; dropping below 200k turns it off.
@@ -2106,40 +2192,49 @@ describe('a long-context reminder on trial', () => {
 
     tokens = 260_000
     await submit($)
-    expect(state.context).toEqual([REMINDER])
+    expect(state.context).toEqual([CANDIDATE])
     expect(state.reads).toEqual(['id', FILE])
   })
 
-  test('appends the reminder beside the reading note when the previous reply held stretches', { options: { trialReminder: FILE } }, async ($, on) => {
+  test('with longContextReminder on and trialReminder set, swaps only the trial arm and keeps the default reminder on the control arm', { options: { trialReminder: FILE } }, async ($, on) => {
+    const state = reminderUnder(on, 'session-1', () => 300_000, () => CANDIDATE)
+    await submit($)
+    await submit($)
+    expect(state.context).toEqual([REMINDER])
+    expect(state.reads).toEqual(['id'])
+  })
+
+  test('appends the reminder beside the reading note when the previous reply held stretches', { options: { longContextReminder: false, trialReminder: FILE } }, async ($, on) => {
     const state = reminderUnder(
       on,
       'session-0',
       () => 250_000,
-      () => REMINDER,
+      () => CANDIDATE,
       () => [{ role: 'assistant', text: 'The cache {{is stale|is stale on CI}}.', toolUses: [] }],
     )
     await submit($)
     expect(state.context?.length).toBe(2)
     expect(state.context?.[0]?.startsWith('Stretchtext:')).toBe(true)
-    expect(state.context?.[1]).toBe(REMINDER)
+    expect(state.context?.[1]).toBe(CANDIDATE)
   })
 
-  test('a session its id does not pick never reads the file and gets no reminder at 200k+', { options: { trialReminder: FILE } }, async ($, on) => {
-    const state = reminderUnder(on, 'session-1', () => 300_000, () => REMINDER)
+  test('a session its id does not pick never reads the file and gets no reminder when longContextReminder is off', { options: { longContextReminder: false, trialReminder: FILE } }, async ($, on) => {
+    const state = reminderUnder(on, 'session-1', () => 300_000, () => CANDIDATE)
     await submit($)
     await submit($)
     expect(state.context).toBeUndefined()
     expect(state.reads).toEqual(['id'])
   })
 
-  test('stays silent when stretchtext is off, the file fails to read, or session.usage throws', { options: { trialReminder: FILE, startOn: false } }, async ($, on) => {
-    const state = reminderUnder(on, 'session-0', () => 300_000, () => REMINDER)
+  test('stays silent when stretchtext is off', { options: { startOn: false } }, async ($, on) => {
+    const state = reminderUnder(on, 'session-0', () => 300_000, () => CANDIDATE)
     await submit($)
     expect(state.context).toBeUndefined()
+    expect((await batch($)).additionalContext).toBeUndefined()
     expect(state.reads).toEqual([])
   })
 
-  test('leaves prompt.submit intact when session.usage or fs.read fails', { options: { trialReminder: FILE } }, async ($, on) => {
+  test('leaves prompt.submit and PostToolBatch intact when session.usage or fs.read fails', { options: { longContextReminder: false, trialReminder: FILE } }, async ($, on) => {
     let failUsage = true
     const state = reminderUnder(
       on,
@@ -2151,9 +2246,11 @@ describe('a long-context reminder on trial', () => {
     )
     await submit($)
     expect(state.context).toBeUndefined()
+    expect((await batch($)).additionalContext).toBeUndefined()
     failUsage = false
     await submit($)
     expect(state.context).toBeUndefined()
+    expect((await batch($)).additionalContext).toBeUndefined()
   })
 })
 
