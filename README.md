@@ -96,6 +96,12 @@ never lose your place.
   or a spot with no words at all, the sentence's words before it open it too, marked like the link,
   so there is a phrase to click rather than one cell. This is in the terminal's fullscreen layout;
   in the Claude desktop app only the short form is the link.
+- **Long-context reminder.** Once a session reaches 200,000 context tokens, cc-stretch attaches a
+  short (~55-token) reminder of the stretchtext rules at prompt submit and after heavy tool batches
+  (`classic.PostToolBatch`, re-firing after 100,000+ tokens of tool output and resetting once
+  compaction drops context below 200,000), leaving the upfront system prompt untouched so prompt
+  caching stays intact. Set `longContextReminder` to `false` in `/plugin`'s Configure options to
+  switch it off (checked as of Claude Code 2.1.355).
 - **Streaming stays clean.** While a reply streams, stretches already show as their short forms.
 - **Letters for the keyboard.** In the terminal's fullscreen layout, alt+↓ or ctrl+↓ puts a letter
   over each closed stretch in the latest three replies on screen that hold one (up to 26), and
@@ -155,14 +161,16 @@ never lose your place.
   `--debug`, [#3](https://github.com/pro-vi/cc-stretch/issues/3)). cc-stretch says so in a dim line
   at the prompt after the first plain reply, and does not send the guide around that control. Run
   `/output-style cc-stretch:stretchtext` to load the same stretchtext guide as an output style
-  instead, and set `systemPromptGuide` and `filterWhileStreaming` to `false` in `/plugin`'s
-  Configure options so Claude Code has no skipped hooks to report once per session (checked as of
-  Claude Code 2.1.309; thanks to @kylesnowschwartz, [#21](https://github.com/pro-vi/cc-stretch/issues/21)).
+  instead, and set `systemPromptGuide`, `filterWhileStreaming`, and `longContextReminder` to `false`
+  in `/plugin`'s Configure options so Claude Code has no skipped hooks to report once per session
+  (checked as of Claude Code 2.1.309 for the guide/streaming hooks and 2.1.355 for
+  `longContextReminder`; thanks to @kylesnowschwartz,
+  [#21](https://github.com/pro-vi/cc-stretch/issues/21)).
   While a reply streams without `classic.MessageDisplay` its raw markup shows until the turn
   finishes, and once drawn its stretches open and close in place as usual.
 - Built on Claude Code's function-hook plugin API (requires Claude Code 2.1.300 or later, for
   `prompt.change`), which is early access and changes between releases. Checked in the terminal on
-  macOS with Claude Code 2.1.300 to 2.1.339, and with 2.1.292 to 2.1.294 in cc-stretch 0.1.0; in the
+  macOS with Claude Code 2.1.300 to 2.1.355, and with 2.1.292 to 2.1.294 in cc-stretch 0.1.0; in the
   Claude desktop app with 2.1.295 in cc-stretch 0.2.0, and with 2.1.331 in 0.6.0, where a click grew
   a phrase open and `«` shrank it shut. Earlier Claude Code builds before 2.1.300 lack `prompt.change`
   and refuse the plugin ([#17](https://github.com/pro-vi/cc-stretch/issues/17)). On Linux, a reader

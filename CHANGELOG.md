@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.0 — 2026-12-22
+
+- **Long-context reminder (`longContextReminder`, default `true`):** once a session reaches 200,000
+  context tokens, cc-stretch appends a short (~55-token) reminder of the stretchtext rules without
+  modifying the upfront system prompt (preserving prompt caching). Fires at `prompt.submit` when a
+  turn starts at 200,000+ tokens, and via `classic.PostToolBatch` when a tool loop crosses 200,000
+  tokens or adds another 100,000+ tokens since the last reminder, skipping subagents, keeping tool
+  streaming intact, and resetting automatically after compaction drops context below 200,000.
+  Setting `longContextReminder` to `false` leaves `classic.PostToolBatch` unregistered on managed
+  setups. Checked with Claude Code 2.1.355.
+- **Wrapping and link rendering fixes:** wraps across inline style runs cleanly, derives terminal
+  and desktop renderers from a shared `drawnAs` helper, fixes bold lead-in handling, and removes
+  dead jump letters on collapsed stretches.
+- **Depth-adherence benchmark tools:** adds the `no-dangling-colon` rule and multi-rule context
+  depth curves (`bench/depth.ts`), replay hook injection (`bench/resend.ts --where keeps --note`),
+  and orthogonal live reminder trials (`trialReminder` and `bench/reminder.ts`).
+
 ## 0.7.0 — 2026-12-08
 
 - **Managed, Team, and Enterprise accounts:** cc-stretch now ships an output style,
